@@ -634,6 +634,13 @@ json.dump(content, open(f"{OUT}/content.json", "w"), indent=1, ensure_ascii=Fals
 json.dump(shared, open(f"{OUT}/shared.json", "w"), indent=1, ensure_ascii=False)
 json.dump(redirects, open(f"{OUT}/redirects.json", "w"), indent=1, ensure_ascii=False)
 json.dump(media_meta, open(f"{OUT}/media.json", "w"), indent=1)
+# every old WordPress URL, to check after go-live: node scripts/check-urls.mjs https://www.helpmesearch.co.uk import-data/helpmesearch/old-urls.txt
+old = ["/", "/blog", "/how-it-works", "/add-your-listing", "/tos", "/listing-category/window-cleaners", "/listing-category/accountants"]
+old += [c["path"] for c in content if c["type"] == "post" and c["status"] == "published"]
+old += sorted({f"/category/{x['slug']}" for c in content if c["type"] == "post" for x in c["categories"]})
+old += [f"/listing/{l['slug']}" for l in listings] + [r["from"] for r in redirects]
+open(f"{OUT}/old-urls.txt", "w").write("\n".join(dict.fromkeys(old)) + "\n")
+
 json.dump({"sectors": SECTORS, "places": PLACES, "listings": listings}, open(f"{OUT}/directory.json", "w"), ensure_ascii=False)
 
 posts = sum(1 for c in content if c["type"] == "post")
