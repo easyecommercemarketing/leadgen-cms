@@ -171,3 +171,42 @@ node scripts/check-urls.mjs https://example.com urls.txt   # after go-live: chec
 ```
 
 The crawl exports every page, post, image and meta tag. `scripts/build_eem.py` and `scripts/build_pivotal.py` show how an export becomes a site: theme, forms, shared sections, a location template and content. Each site's layout is different, so a new site needs its own build script. Use the closest one as a starting point.
+
+---
+
+## Business directory (helpmesearch.co.uk)
+
+Any site becomes a UK business directory when its Settings JSON has a `directory` key. Help Me Search is the first.
+
+**Pages (generated, cached at the edge):** `/sectors`, `/locations`, `/<sector>` (e.g. `/plumbers`), `/<sector>/<town>` (`/plumbers/leeds`), `/locations/<town>`, `/business/<slug>` and `/search`. A sector + town page with no listings is `noindex`, and the sitemap only lists pages that have listings, so 90 sectors × 1,908 towns doesn't flood Google with empty pages. Old WordPress/Listify URLs (`/listing/…`, `/listing-category/…`, `/category/…`, `/blog/page/2`, `/my-account`) redirect automatically.
+
+**What businesses get:**
+- A free listing (name, sector, town, description, address, hours, logo).
+- Paid add-ons, £1/month each: phone number, email address, website link (`directory.addons`). Details are stored either way and only shown while the add-on is on.
+- Featured spots on a page they choose (`directory.premium`): `scope: "sector_place"` puts them at the top of e.g. *Plumbers in Leeds*; `"place"` at the top of *Businesses in Leeds*. `slots` caps how many per page, `rank` orders them, `includes` switches on contact add-ons.
+- An account at `/account`: log in by emailed link (no passwords), edit listings, turn extras on/off, buy featured spots, open Stripe's billing page.
+
+**Billing:** each business has one Stripe subscription holding all their extras, so they get one card charge a month instead of a 20p Stripe fee on every £1. Adding an extra to a live subscription is charged pro rata on the next bill. Turning one off removes it with a credit; the last one runs to the end of the paid month. Products are created in Stripe automatically on first use.
+
+**Admin:** Site → **Directory**: approve/reject new listings (owners are emailed), edit any listing, give extras free (trials, partners), sectors (add many at once), places (CSV import), accounts, and monthly revenue.
+
+### Set up Help Me Search
+
+```bash
+npx wrangler d1 migrations apply leadgen-cms --remote        # adds the directory tables (0004)
+pip install requests beautifulsoup4 pillow cairosvg
+python3 scripts/build_helpmesearch.py                         # pulls posts + old listings from the live WordPress site
+node scripts/import.mjs import-data/helpmesearch --api https://cms.easyecommercemarketing.com
+```
+
+If the WordPress REST API is blocked, export the site (WP admin → Tools → Export → All content) and run `build_helpmesearch.py --wxr export.xml`. Read `import-data/helpmesearch/report.txt` for anything that needs a look.
+
+**Secrets / settings needed before go-live:**
+1. `RESEND_API_KEY` (login links won't send without it) and verify helpmesearch.co.uk in Resend; `email_from` is `hello@helpmesearch.co.uk`.
+2. `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. In Stripe → Webhooks, send `checkout.session.completed`, `customer.subscription.updated` and `customer.subscription.deleted` to `https://helpmesearch.co.uk/api/stripe-webhook`. Turn on the **Customer portal** (Settings → Billing → Customer portal) so “Billing and invoices” works. Without a Stripe key, extras become requests emailed to you.
+3. Optional: a Turnstile site key in Settings (`turnstile_sitekey`) to stop spam sign-ups.
+4. Preview at `/preview/<site id>/`, then add `helpmesearch.co.uk` + `www` to the Worker's custom domains.
+
+**Local testing:** add `DEV_SHOW_LOGIN_LINKS=true` to `.dev.vars` to see login links on screen instead of by email.
+
+`scripts/uk_places.json` is every UK town with 5,000+ people (GeoNames, CC BY 4.0), rebuilt with `scripts/make_uk_places.py`. Counties are assigned from the nearest known town, so a few near borders may be off: fix them under Directory → Places.

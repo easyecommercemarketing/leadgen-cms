@@ -7,6 +7,7 @@ import { RoiCalculator } from './roi'
 import { QuoteCalculator } from './quote'
 import { StoreBuilder } from './builder'
 import { buyersForArea, type Buyer } from '../lib/routing'
+import { DirectoryBlock, prefetchDirectoryBlock } from './directory'
 
 export type Ctx = {
   env: Env
@@ -185,7 +186,7 @@ export async function renderBlocks(ctx: Ctx, blocks: Block[], depth = 0): Promis
     }
     // the first hero, or the first block marked "primary", owns the page's H1
     b._h1 = false
-    if (!ctx.h1Done && (b.type === 'hero' || b.primary)) {
+    if (!ctx.h1Done && (b.type === 'hero' || b.type === 'directory_search' || b.primary)) {
       b._h1 = true
       ctx.h1Done = true
     }
@@ -196,6 +197,7 @@ export async function renderBlocks(ctx: Ctx, blocks: Block[], depth = 0): Promis
       if (!listed) continue
       b._buyer = listed
     }
+    if (typeof b.type === 'string' && b.type.startsWith('directory_')) await prefetchDirectoryBlock(ctx, b)
     if (b.type === 'posts') {
       const { posts } = await listPosts(ctx.env, ctx.site.id, { limit: b.count || 6 })
       b._posts = posts
@@ -563,6 +565,15 @@ function renderBlock(ctx: Ctx, b: Block): any {
 
     case 'html':
       return raw(b.html || '')
+
+    case 'directory_search':
+    case 'directory_sectors':
+    case 'directory_places':
+    case 'directory_latest':
+    case 'directory_stats':
+    case 'directory_pricing':
+    case 'directory_signup':
+      return <DirectoryBlock ctx={ctx} b={b} />
 
     default:
       return null

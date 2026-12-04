@@ -7,6 +7,8 @@ import { normPath } from './lib/util'
 import { handleLead } from './api/lead'
 import { handleStripeWebhook } from './api/stripe'
 import { admin } from './admin/routes'
+import { handleDirectory } from './api/directory'
+import { renderDirectoryPath } from './render/directory'
 import {
   renderBlogIndex,
   renderCategory,
@@ -57,6 +59,10 @@ async function renderPath(env: Env, site: Site, url: URL, opts: { drafts?: boole
     const r = await renderCategory(env, site, path.slice(`${blogPath}/category/`.length), page)
     if (r) return r
   }
+  if (site.settings.directory) {
+    const r = await renderDirectoryPath(env, site, path, page, base)
+    if (r) return r
+  }
   return renderNotFound(env, site)
 }
 
@@ -82,13 +88,16 @@ adminApp.all('/preview/:sid/*', async (c) => {
   if (rest === '/api/lead' && c.req.method === 'POST') return handleLead(c.req.raw, c.env, site, c.executionCtx as any)
   // shared front-end scripts (the live sites get these straight from static assets)
   if (rest === '/quote-calculator.js') return c.env.ASSETS.fetch(new Request(new URL('/quote-calculator.js', c.req.url)))
-  const res = await renderPath(c.env, site, url, { drafts: true, base })
+  const res = (await handleDirectory(c.req.raw, c.env, site, c.executionCtx as any, base)) || (await renderPath(c.env, site, url, { drafts: true, base }))
   // keep the preview's links inside the preview
   if ((res.headers.get('content-type') || '').includes('text/html')) {
     const html = (await res.text())
       .replace(/(href|src|action)="\/(?!\/)/g, `$1="${base}/`)
-      .replace(/<head>/, '<head><meta name="robots" content="noindex">')
-    return new Response(html, { status: res.status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } })
+      .replace(/<head>/, `<head><meta name="robots" content="noindex"><script>window.DIR_BASE=${JSON.stringify(base)}</script>`)
+    const headers = new Headers(res.headers)
+    headers.set('content-type', 'text/html; charset=utf-8')
+    headers.set('cache-control', 'no-store')
+    return new Response(html, { status: res.status, headers })
   }
   return res
 })
@@ -124,6 +133,9 @@ export default {
       if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 })
       return handleLead(req, env, site, ctx)
     }
+    // directory search, business accounts and their API (never cached)
+    const dir = await handleDirectory(req, env, site, ctx)
+    if (dir) return dir
     if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405 })
 
     return cached(site, req, ctx, () => renderPath(env, site, url))

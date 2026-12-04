@@ -5,7 +5,7 @@ import { createCheckout } from '../lib/stripe'
 
 const MAX_FIELD = 5000
 
-async function verifyTurnstile(env: Env, token: string, ip: string | null): Promise<boolean> {
+export async function verifyTurnstile(env: Env, token: string, ip: string | null): Promise<boolean> {
   const body = new FormData()
   body.append('secret', env.TURNSTILE_SECRET!)
   body.append('response', token)

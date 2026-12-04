@@ -11,9 +11,10 @@ export type Env = {
   STRIPE_SECRET_KEY?: string // turns on card payment for store builder forms with "payment"
   STRIPE_WEBHOOK_SECRET?: string // whsec_… from the Stripe webhook for /api/stripe-webhook
   STRIPE_API?: string // only for local testing against a mock; defaults to https://api.stripe.com
+  DEV_SHOW_LOGIN_LINKS?: string // "true" in local dev: show directory login links on screen instead of emailing them
 }
 
-export type NavItem = { label: string; href: string; children?: NavItem[] } // children show as a dropdown
+export type NavItem = { label: string; href: string; children?: NavItem[]; button?: boolean } // children show as a dropdown; button = styled as a button
 
 export type FormField = {
   name: string
@@ -58,6 +59,36 @@ export type SiteSettings = {
   default_og_image?: string
   head_html?: string // extra tags for <head> (verification meta, pixels)
   routing?: { area_field?: string | string[]; copy_admin?: boolean } // lead routing to buyers
+  directory?: DirectoryConfig // business directory (sectors × places, paid listings)
+}
+
+/** A paid extra on a directory listing, billed monthly. */
+export type DirAddon = { key: string; label: string; price: number; description?: string }
+
+/** A premium placement on a location page, billed monthly. */
+export type DirPremium = {
+  key: string
+  label: string
+  price: number
+  slots: number // how many businesses can hold it on one page at a time
+  scope: 'sector_place' | 'place' // a sector's page for a town (/plumbers/leeds) or the town's all-businesses page (/locations/leeds)
+  rank: number // lower shows first
+  includes?: string[] // add-ons it switches on for the listing (e.g. website, email, phone)
+  perks?: string[] // bullet points on the pricing table
+  badge?: string // label on the listing card
+}
+
+export type DirectoryConfig = {
+  addons?: DirAddon[]
+  premium?: DirPremium[]
+  currency?: string // gbp
+  moderate?: boolean // new listings wait for approval (default true)
+  per_page?: number
+  account_path?: string // default /account
+  add_path?: string // the page with the directory_signup block, default /add-listing
+  pricing_path?: string // default /pricing
+  wp_redirects?: boolean // send old WordPress / Listify URLs to their new homes
+  copy?: Partial<Record<'sector_place_intro' | 'sector_intro' | 'place_intro' | 'empty', string>>
 }
 
 export type Site = {

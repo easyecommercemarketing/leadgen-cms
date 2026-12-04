@@ -2,6 +2,7 @@ import { raw } from 'hono/html'
 import type { Child } from 'hono/jsx'
 import type { Site } from '../types'
 import { BASE_CSS, themeVars } from './theme'
+import { DIRECTORY_CSS } from './directory-css'
 
 export type Seo = {
   title: string
@@ -72,7 +73,7 @@ export function Layout(props: { site: Site; seo: Seo; children: Child; bodyClass
             <link rel="stylesheet" href={`https://fonts.googleapis.com/css2?${t.fonts.google}&display=swap`} />
           </>
         ) : null}
-        <style>{raw(themeVars(t) + BASE_CSS)}</style>
+        <style>{raw(themeVars(t) + BASE_CSS + (s.directory ? DIRECTORY_CSS : ''))}</style>
         <script type="application/ld+json">{raw(JSON.stringify(ld).replace(/</g, '\\u003c'))}</script>
         {s.ga4 ? (
           <>
@@ -122,7 +123,7 @@ export function Layout(props: { site: Site; seo: Seo; children: Child; bodyClass
                 ) : (
                   <a
                     href={n.href}
-                    class={i === nav.length - 1 && /audit|contact|quote/i.test(n.label) ? 'btn' : undefined}
+                    class={n.button || (i === nav.length - 1 && /audit|contact|quote/i.test(n.label)) ? 'btn' : undefined}
                     aria-current={n.href === seo.path ? 'page' : undefined}
                   >
                     {n.label}

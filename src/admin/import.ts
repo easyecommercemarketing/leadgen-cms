@@ -147,6 +147,81 @@ importApi.put('/media/:sid', async (c) => {
   return c.json({ ok: true, url: `/media/${filename}` })
 })
 
+// Directory data: sectors, places and listings (all upserts by slug; existing listings keep their status and owner)
+importApi.post('/directory', async (c) => {
+  const b = await c.req.json<{
+    site_id: number
+    sectors?: { slug: string; name: string; singular?: string; grp?: string; icon?: string; intro?: string; sort?: number }[]
+    places?: { slug: string; name: string; county?: string; region?: string; lat?: number; lng?: number; population?: number }[]
+    listings?: {
+      slug: string; name: string; sector: string; place: string; tagline?: string; description?: string; address?: string; postcode?: string
+      website?: string; email?: string; phone?: string; logo?: string; hours?: string; status?: string; owner_email?: string; addons?: string[]
+    }[]
+  }>()
+  const sid = b.site_id
+  const DB = c.env.DB
+  const run = async (stmts: D1PreparedStatement[]) => {
+    for (let i = 0; i < stmts.length; i += 80) await DB.batch(stmts.slice(i, i + 80))
+  }
+  await run(
+    (b.sectors || []).map((x, i) =>
+      DB.prepare(
+        `INSERT INTO dir_sectors (site_id, slug, name, singular, grp, icon, intro, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (site_id, slug) DO UPDATE SET name = excluded.name, singular = excluded.singular, grp = excluded.grp, icon = excluded.icon,
+           intro = CASE WHEN dir_sectors.intro = '' THEN excluded.intro ELSE dir_sectors.intro END, sort = excluded.sort`,
+      ).bind(sid, x.slug, x.name, x.singular || '', x.grp || '', x.icon || '', x.intro || '', x.sort ?? i),
+    ),
+  )
+  await run(
+    (b.places || []).map((x) =>
+      DB.prepare(
+        `INSERT INTO dir_places (site_id, slug, name, county, region, lat, lng, population) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT (site_id, slug) DO NOTHING`,
+      ).bind(sid, x.slug, x.name, x.county || '', x.region || '', x.lat ?? null, x.lng ?? null, x.population || 0),
+    ),
+  )
+  let listings = 0
+  const missing: string[] = []
+  for (const x of b.listings || []) {
+    const sec = await DB.prepare('SELECT id FROM dir_sectors WHERE site_id = ? AND slug = ?').bind(sid, x.sector).first<{ id: number }>()
+    const pl = await DB.prepare('SELECT id FROM dir_places WHERE site_id = ? AND (slug = ? OR lower(name) = lower(?)) ORDER BY population DESC LIMIT 1')
+      .bind(sid, x.place, x.place)
+      .first<{ id: number }>()
+    if (!pl) {
+      missing.push(`${x.slug}: no place "${x.place}"`)
+      continue
+    }
+    let ownerId: number | null = null
+    if (x.owner_email) {
+      const o = await DB.prepare(`INSERT INTO dir_owners (site_id, email) VALUES (?, lower(?)) ON CONFLICT (site_id, email) DO UPDATE SET email = excluded.email RETURNING id`)
+        .bind(sid, x.owner_email)
+        .first<{ id: number }>()
+      ownerId = o?.id ?? null
+    }
+    const r = await DB.prepare(
+      `INSERT INTO dir_listings (site_id, owner_id, slug, name, sector_id, place_id, tagline, description, address, postcode, website, email, phone, logo, hours, status, source)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'import')
+       ON CONFLICT (site_id, slug) DO UPDATE SET name = excluded.name, sector_id = excluded.sector_id, place_id = excluded.place_id, tagline = excluded.tagline,
+         description = excluded.description, address = excluded.address, postcode = excluded.postcode, website = excluded.website, email = excluded.email,
+         phone = excluded.phone, logo = excluded.logo, hours = excluded.hours, owner_id = COALESCE(dir_listings.owner_id, excluded.owner_id), updated_at = datetime('now')
+       RETURNING id`,
+    )
+      .bind(sid, ownerId, x.slug, x.name, sec?.id ?? null, pl.id, x.tagline || '', x.description || '', x.address || '', x.postcode || '', x.website || '', x.email || '', x.phone || '', x.logo || '', x.hours || '', x.status || 'published')
+      .first<{ id: number }>()
+    // complimentary add-ons (e.g. to honour what a business had on the old site)
+    for (const k of x.addons || []) {
+      await DB.prepare(
+        `INSERT INTO dir_subscriptions (site_id, listing_id, kind, price, status, source) SELECT ?, ?, ?, 0, 'active', 'manual'
+         WHERE NOT EXISTS (SELECT 1 FROM dir_subscriptions WHERE listing_id = ? AND kind = ? AND status = 'active')`,
+      )
+        .bind(sid, r!.id, k, r!.id, k)
+        .run()
+    }
+    listings++
+  }
+  return c.json({ sectors: b.sectors?.length || 0, places: b.places?.length || 0, listings, missing })
+})
+
 importApi.post('/finish/:sid', async (c) => {
   await bumpCache(c.env, Number(c.req.param('sid')))
   return c.json({ ok: true })

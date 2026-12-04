@@ -19,7 +19,7 @@ const api = (args[args.indexOf('--api') + 1] || 'http://localhost:8787').replace
 const force = args.includes('--force') // overwrite pages even if they were edited in the CMS
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1].split(',') : null
 if (!dir) {
-  console.error('Usage: node scripts/import.mjs <data-dir> --api <cms url> [--only site,media,shared,content,settings,redirects] [--force]')
+  console.error('Usage: node scripts/import.mjs <data-dir> --api <cms url> [--only site,media,shared,content,directory,settings,redirects] [--force]')
   process.exit(1)
 }
 
@@ -128,6 +128,26 @@ async function run() {
     for (const e of errors) console.log(`  ✗ ${e.path}: ${e.error}`)
     for (const p of skipped) console.log(`  ⏭  ${p}: skipped, it has been edited in the CMS (your version was kept)`)
     if (skipped.length) console.log('  To replace those pages anyway, run the same command again with --force')
+  }
+
+  // directory.json: sectors, places and listings for a business directory site
+  if (want('directory') && existsSync(join(dir, 'directory.json'))) {
+    const d = load('directory.json')
+    const sectors = d.sectors || [], places = d.places || [], listings = d.listings || []
+    await call('POST', '/directory', { site_id: id, sectors })
+    for (let i = 0; i < places.length; i += 400) {
+      await call('POST', '/directory', { site_id: id, places: places.slice(i, i + 400) })
+      process.stdout.write(`\r  places ${Math.min(i + 400, places.length)}/${places.length}`)
+    }
+    let n = 0
+    const missing = []
+    for (let i = 0; i < listings.length; i += 50) {
+      const r = await call('POST', '/directory', { site_id: id, listings: listings.slice(i, i + 50) })
+      n += r.listings
+      missing.push(...r.missing)
+    }
+    console.log(`\nDirectory: ${sectors.length} sectors, ${places.length} places, ${n} listings`)
+    for (const m of missing) console.log(`  ✗ ${m}`)
   }
 
   // settings-patch.json: targeted menu/footer changes that keep every other setting as it is

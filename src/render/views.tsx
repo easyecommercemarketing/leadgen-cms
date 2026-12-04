@@ -4,6 +4,7 @@ import { getCategory, getShared, listCategories, listPosts, sitemapEntries } fro
 import { escapeXml, formatDate } from '../lib/util'
 import { renderBlocks, PostCard, type Ctx } from './blocks'
 import { Layout, type Seo } from './layout'
+import { directorySitemap } from './directory'
 
 function ctxFor(env: Env, site: Site, content: Content | null): Ctx {
   const vars: Record<string, string> = { site: site.name, year: String(new Date().getFullYear()) }
@@ -314,6 +315,7 @@ export async function renderSitemap(env: Env, site: Site): Promise<Response> {
     ...rows.map((r) => ({ loc: r.path, lastmod: r.lastmod })),
     { loc: blogPath, lastmod: '' },
     ...cats.map((c) => ({ loc: `${blogPath}/category/${c.slug}`, lastmod: '' })),
+    ...(site.settings.directory ? await directorySitemap(env, site) : []),
   ]
   const seen = new Set<string>()
   const xml =

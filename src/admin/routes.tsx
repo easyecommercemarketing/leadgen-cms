@@ -9,6 +9,7 @@ import { BLOCK_DOCS } from './docs'
 import { putMedia } from '../lib/media'
 import { fromEditorUrls, toEditorUrls } from '../lib/html'
 import { buyers } from './buyers'
+import { directoryAdmin } from './directory'
 
 type V = { Bindings: Env; Variables: { user: string } }
 export const admin = new Hono<V>()
@@ -30,6 +31,7 @@ function liveUrl(site: Site, path: string) {
 
 admin.route('/api/import', importApi)
 admin.route('/', buyers)
+admin.route('/', directoryAdmin)
 
 // ---------------------------------------------------------------- dashboard
 

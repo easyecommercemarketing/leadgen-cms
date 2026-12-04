@@ -2,6 +2,7 @@ import type { Env, Site } from '../types'
 import { getSite } from '../lib/db'
 import { verifyStripeSignature } from '../lib/stripe'
 import { leadTable, sendAlerts, setLeadField, esc } from './lead'
+import { syncSubscription } from '../lib/dirbilling'
 
 // Stripe webhook (one endpoint for every site): https://<any site domain>/api/stripe-webhook
 // Events used: checkout.session.completed (paid) and checkout.session.expired (abandoned, after 24 hours).
@@ -14,6 +15,16 @@ export async function handleStripeWebhook(req: Request, env: Env, ctx: Execution
 
   const ev = JSON.parse(body) as { type: string; data: { object: any } }
   const s = ev.data?.object
+
+  // directory subscriptions (add-ons and featured spots)
+  if (ev.type === 'checkout.session.completed' && s?.mode === 'subscription' && s?.metadata?.dir_site) {
+    if (s.subscription) await syncSubscription(env, typeof s.subscription === 'string' ? s.subscription : s.subscription.id, s.id)
+    return Response.json({ ok: true, directory: true })
+  }
+  if (ev.type.startsWith('customer.subscription.') && s?.metadata?.dir_site) {
+    const r = await syncSubscription(env, s.id)
+    return Response.json({ ok: true, directory: r })
+  }
   const leadId = Number(s?.metadata?.lead_id)
   const siteId = Number(s?.metadata?.site_id)
   if (!leadId || !siteId || !['checkout.session.completed', 'checkout.session.expired'].includes(ev.type)) return Response.json({ ignored: true })
