@@ -63,10 +63,15 @@ def write_media(name, data, mime, w=None, h=None):
 
 def og_image():
     """1200×630 share image."""
+    ready = os.path.join(HERE, "assets", "og-helpmesearch.png")
     try:
         import cairosvg
-    except ImportError:
-        print("  (cairosvg not installed: skipping the share image)")
+    except Exception:  # not installed, or installed without the Cairo library (usual on Windows)
+        cairosvg = None
+    if cairosvg is None or os.environ.get("HMS_USE_READY_OG"):
+        if os.path.exists(ready):  # the same picture, drawn once and kept in the repo
+            return write_media("og-helpmesearch.png", open(ready, "rb").read(), "image/png", 1200, 630)
+        print("  (cairosvg not available: skipping the share image)")
         return ""
     svg = f"""<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630">
   <defs><radialGradient id="g1" cx="90%" cy="0%" r="70%"><stop offset="0" stop-color="{AMBER}" stop-opacity=".35"/><stop offset="1" stop-color="{AMBER}" stop-opacity="0"/></radialGradient>
@@ -78,7 +83,11 @@ def og_image():
   <rect x="90" y="490" width="330" height="64" rx="12" fill="{AMBER}"/>
   <text x="255" y="532" text-anchor="middle" font-family="DejaVu Sans, Arial, sans-serif" font-weight="700" font-size="28" fill="{NAVY}">Free to list</text>
 </svg>"""
-    png = cairosvg.svg2png(bytestring=svg.encode())
+    try:
+        png = cairosvg.svg2png(bytestring=svg.encode())
+    except Exception as e:
+        print(f"  (couldn't draw the share image: {e}; using the ready-made one)")
+        return write_media("og-helpmesearch.png", open(ready, "rb").read(), "image/png", 1200, 630) if os.path.exists(ready) else ""
     return write_media("og-helpmesearch.png", png, "image/png", 1200, 630)
 
 
