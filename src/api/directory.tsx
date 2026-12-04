@@ -359,7 +359,16 @@ async function dashboard(r: Req, owner: Owner) {
                       {l.sector_name} · {l.place_name}
                     </div>
                   </td>
-                  <td>{statusPill(l.status)}</td>
+                  <td>
+                    {statusPill(l.status)}{' '}
+                    {l.verified ? (
+                      <span class="pill ok">✓ Verified</span>
+                    ) : l.status === 'published' ? (
+                      <a class="small" href={`${cfg.account_path}/claim/${l.slug}`}>
+                        Get verified
+                      </a>
+                    ) : null}
+                  </td>
                   <td class="small">
                     {[
                       ...(l.addons || '').split(',').filter(Boolean).map((k) => cfg.addons.find((a) => a.key === k)?.label || k),
@@ -439,6 +448,7 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
       <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <h1 style="margin:0">{l.name}</h1>
         {statusPill(l.status)}
+        {l.verified ? <span class="pill ok">✓ Verified</span> : l.status === 'published' ? <a href={`${cfg.account_path}/claim/${l.slug}`}>Get the Verified badge</a> : null}
         {l.status === 'published' ? <a href={listingPath(l)}>View live listing ↗</a> : null}
       </div>
       {l.status === 'rejected' && l.admin_note ? <div class="flash err">{l.admin_note}</div> : null}
@@ -713,6 +723,119 @@ async function buyPremium(r: Req, owner: Owner) {
   }
 }
 
+// ---------------------------------------------------------------- claiming
+
+const ROLES = ['Owner', 'Director or partner', 'Manager', 'Employee', 'Marketing agency acting for the business']
+
+async function claimable(r: Req, slug: string) {
+  return r.env.DB.prepare(
+    `SELECT l.*, s.name sector_name, p.name place_name FROM dir_listings l LEFT JOIN dir_sectors s ON s.id = l.sector_id LEFT JOIN dir_places p ON p.id = l.place_id
+     WHERE l.site_id = ? AND l.slug = ? AND l.status IN ('published', 'pending')`,
+  )
+    .bind(r.site.id, slug)
+    .first<Listing>()
+}
+
+async function claimPage(r: Req, owner: Owner, slug: string) {
+  const A = dirConfig(r.site).account_path
+  const l = await claimable(r, slug)
+  if (!l) return go(r, A, { err: 'That listing could not be found.' })
+  const mine = l.owner_id === owner.id
+  if (l.verified && mine) return go(r, `${A}/listing/${l.id}`, { msg: 'This listing is already verified.' })
+  if (l.verified) return page(r, 'Already verified', <div class="panel" style="max-width:560px;margin:0 auto"><h1 style="font-size:1.6rem">{l.name} is already verified</h1><p>Another account has already claimed and verified this listing. If you think that's wrong, <a href="/contact">contact us</a> and we'll look into it.</p></div>)
+  const pending = await r.env.DB.prepare(`SELECT created_at FROM dir_claims WHERE listing_id = ? AND owner_id = ? AND status = 'pending'`).bind(l.id, owner.id).first<{ created_at: string }>()
+  if (pending)
+    return page(
+      r,
+      'Claim received',
+      <div class="panel" style="max-width:560px;margin:0 auto;text-align:center">
+        <div style="font-size:2.4rem">⏳</div>
+        <h1 style="font-size:1.6rem">We're checking your claim</h1>
+        <p>You asked to claim <b>{l.name}</b> on {pending.created_at.slice(0, 10)}. We'll email you as soon as it's approved, usually within one working day.</p>
+        <a href={A}>Back to your account</a>
+      </div>,
+    )
+  return page(
+    r,
+    `Claim ${l.name}`,
+    <div style="max-width:640px;margin:0 auto">
+      <p class="small">
+        <a href={A}>← Your account</a>
+      </p>
+      <Flash url={r.url} />
+      <h1 style="font-size:1.8rem">{mine ? `Get ${l.name} verified` : `Claim ${l.name}`}</h1>
+      <p class="muted">
+        {l.sector_name} · {l.place_name}
+        {l.address ? ` · ${l.address}` : ''}
+      </p>
+      <p>
+        Tell us how you're connected to the business. We check every claim, usually by calling the business, and approve it within one working day.
+        {mine ? '' : ' Once approved, the listing moves into your account.'}
+      </p>
+      <div class="panel">
+        <form class="form" method="post" action={`${A}/claim/${l.slug}`}>
+          <div>
+            <label for="c-name">Your name</label>
+            <input id="c-name" name="name" required maxlength={80} value={owner.name} />
+          </div>
+          <div>
+            <label for="c-role">Your role</label>
+            <select id="c-role" name="role" required>
+              <option value="">Choose…</option>
+              {ROLES.map((x) => (
+                <option>{x}</option>
+              ))}
+            </select>
+          </div>
+          <div class="full">
+            <label for="c-phone">Business phone number we can call to check</label>
+            <input id="c-phone" name="phone" type="tel" required maxlength={30} value={l.phone} />
+          </div>
+          <div class="full">
+            <label for="c-msg">Anything that helps us confirm it's yours (optional)</label>
+            <textarea id="c-msg" name="message" maxlength={1000} placeholder="e.g. your company number, or a link to your website or Google Business Profile"></textarea>
+          </div>
+          <label class="chk full">
+            <input type="checkbox" name="confirm" value="yes" required />
+            <span>I confirm I'm authorised to manage this listing for {l.name}.</span>
+          </label>
+          <div class="full">
+            <button class="btn lg block">{mine ? 'Request verification' : 'Claim this listing'}</button>
+          </div>
+        </form>
+      </div>
+      <p class="small muted">Logged in as {owner.email}.</p>
+    </div>,
+  )
+}
+
+async function submitClaim(r: Req, owner: Owner, slug: string) {
+  const A = dirConfig(r.site).account_path
+  const l = await claimable(r, slug)
+  if (!l) return go(r, A, { err: 'That listing could not be found.' })
+  if (l.verified) return go(r, `${A}/claim/${slug}`)
+  const f = await r.req.formData()
+  const name = str(f, 'name', 80)
+  const role = str(f, 'role', 60)
+  const phone = cleanPhone(str(f, 'phone', 30))
+  if (!name || !role || !f.get('confirm')) return go(r, `${A}/claim/${slug}`, { err: 'Please fill in your name and role, and tick the box.' })
+  if (!phone) return go(r, `${A}/claim/${slug}`, { err: 'Please give a phone number we can call to check the claim.' })
+  const dupe = await r.env.DB.prepare(`SELECT 1 FROM dir_claims WHERE listing_id = ? AND owner_id = ? AND status = 'pending'`).bind(l.id, owner.id).first()
+  if (!dupe)
+    await r.env.DB.prepare(`INSERT INTO dir_claims (site_id, listing_id, owner_id, name, role, phone, message) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+      .bind(r.site.id, l.id, owner.id, name, role, phone, str(f, 'message', 1000))
+      .run()
+  if (!owner.name) await r.env.DB.prepare('UPDATE dir_owners SET name = ? WHERE id = ?').bind(name, owner.id).run()
+  await notifyAdmin(
+    r,
+    `Listing claim to check: ${l.name}`,
+    `<p><b>${esc(name)}</b> (${esc(role)}) &lt;${esc(owner.email)}&gt; wants to ${l.owner_id === owner.id ? 'verify their listing' : 'claim'} <b>${esc(l.name)}</b> (${esc(l.sector_name || '')}, ${esc(l.place_name || '')}).</p><p>Phone to check: ${esc(phone)}</p>${
+      str(f, 'message', 1000) ? `<p>${esc(str(f, 'message', 1000))}</p>` : ''
+    }${l.owner_id && l.owner_id !== owner.id ? '<p><b>Note:</b> this listing already belongs to another account.</p>' : ''}<p>Approve or reject it in the CMS under Directory → Claims.</p>`,
+  )
+  return go(r, `${A}/claim/${slug}`)
+}
+
 // ---------------------------------------------------------------- router
 
 /** Handles /search, /account/* and /api/directory/*. Returns null for anything else. */
@@ -810,6 +933,54 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
     return go(r, A, { err: 'We couldn’t confirm that payment yet. If you were charged, your extras will switch on within a few minutes.' })
   }
 
+  // ---- claiming a listing: new people confirm their email first, then fill in the claim
+  const cm = sub.match(/^\/claim\/([a-z0-9-]+)$/)
+  if (cm && !(await currentOwner(env, site, req))) {
+    const l = await env.DB.prepare(`SELECT id, name, slug FROM dir_listings WHERE site_id = ? AND slug = ? AND status = 'published'`).bind(site.id, cm[1]).first<{ id: number; name: string; slug: string }>()
+    if (!l) return go(r, A, { err: 'That listing could not be found.' })
+    if (isPost) {
+      const f = await req.formData()
+      const email = normEmail(str(f, 'email'))
+      const name = str(f, 'name', 80)
+      if (str(f, '_hp')) return go(r, `${A}/check-email`)
+      if (!email || !name) return go(r, `${A}/claim/${l.slug}`, { err: 'Please enter your name and email address.' })
+      const o = await findOrCreateOwner(env, site.id, email, name)
+      const recent = await env.DB.prepare(`SELECT COUNT(*) n FROM dir_login_tokens WHERE owner_id = ? AND expires_at > datetime('now', '+30 minutes')`).bind(o.id).first<{ n: number }>()
+      let shown = ''
+      if ((recent?.n || 0) < 5) shown = await sendLoginLink(r, o, `${A}/claim/${l.slug}`, `To claim <b>${esc(l.name)}</b> on ${esc(site.name)}, confirm your email with the button below. You'll then be asked a couple of quick questions so we can check it's your business.`)
+      return go(r, `${A}/check-email`, { e: email, ...(shown ? { dev_link: shown } : {}) })
+    }
+    return page(
+      r,
+      `Claim ${l.name}`,
+      <div class="panel" style="max-width:560px;margin:0 auto">
+        <Flash url={url} />
+        <h1 style="font-size:1.7rem">Claim {l.name}</h1>
+        <p class="muted">Claiming is free. Once it's approved you can update the listing, switch on your phone, email and website, and it gets a Verified badge.</p>
+        <p>
+          <b>Step 1:</b> confirm your email. We'll send you a link that brings you back here.
+        </p>
+        <form class="form" method="post" action={`${A}/claim/${l.slug}`}>
+          <div class="hp" aria-hidden="true">
+            <input type="text" name="_hp" tabindex={-1} autocomplete="off" />
+          </div>
+          <div>
+            <label for="c-name">Your name</label>
+            <input id="c-name" name="name" required maxlength={80} autocomplete="name" />
+          </div>
+          <div>
+            <label for="c-email">Your email</label>
+            <input id="c-email" name="email" type="email" required maxlength={200} autocomplete="email" />
+          </div>
+          <div class="full">
+            <button class="btn lg block">Email me a link</button>
+          </div>
+        </form>
+        <p class="small muted" style="margin-top:14px">Tip: use an email address at your business's own domain if you have one. It makes your claim quicker to approve.</p>
+      </div>,
+    )
+  }
+
   const owner = await currentOwner(env, site, req)
   if (!owner) {
     if (isPost) return go(r, A)
@@ -832,6 +1003,7 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
     return go(r, A, { err: 'The billing page isn’t available right now.' })
   }
   if (sub === '/premium') return isPost ? buyPremium(r, owner) : premiumPage(r, owner)
+  if (cm) return isPost ? submitClaim(r, owner, cm[1]) : claimPage(r, owner, cm[1])
 
   let m = sub.match(/^\/extra\/(\d+)\/cancel$/)
   if (m && isPost) {

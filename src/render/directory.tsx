@@ -55,6 +55,11 @@ function Crumbs(props: { items: [string, string?][] }) {
   )
 }
 
+function formatMonth(iso: string) {
+  const d = new Date(iso.replace(' ', 'T') + 'Z')
+  return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+}
+
 function initials(name: string) {
   return name
     .replace(/[^A-Za-z0-9 ]/g, '')
@@ -82,6 +87,11 @@ export function ListingCard(props: { site: Site; l: Listing & { page_package?: s
         {pkg ? <span class="badge">{pkg.badge || pkg.label}</span> : null}
         <h3>
           <a href={href}>{l.name}</a>
+          {l.verified ? (
+            <span class="vtick" title="Verified business" aria-label="Verified business">
+              ✓
+            </span>
+          ) : null}
         </h3>
         <div class="lc-meta">
           {l.sector_name ? <a href={`/${l.sector_slug}`}>{l.sector_name}</a> : null}
@@ -554,7 +564,14 @@ async function businessPage(env: Env, site: Site, slug: string) {
           <div class="bizhead">
             <div class="lc-logo big">{l.logo ? <img src={l.logo} alt={`${l.name} logo`} /> : <span>{initials(l.name)}</span>}</div>
             <div>
-              <h1>{l.name}</h1>
+              <h1>
+                {l.name}
+                {l.verified ? (
+                  <span class="vbadge" title="This business has confirmed its listing">
+                    <span aria-hidden="true">✓</span> Verified
+                  </span>
+                ) : null}
+              </h1>
               <div class="lc-meta">
                 {sector ? <a href={`/${sector.slug}`}>{sector.name}</a> : null}
                 {sector && place ? ' · ' : ''}
@@ -617,9 +634,32 @@ async function businessPage(env: Env, site: Site, slug: string) {
               ) : null}
               {nothing ? <p class="muted small">This business hasn't added contact details yet.</p> : null}
             </div>
-            <p class="muted small" style="margin-top:14px">
-              Is this your business? <a href={cfg.account_path}>Log in to manage this listing</a>.
-            </p>
+            {l.verified ? (
+              <div class="verified-card">
+                <div class="vbig" aria-hidden="true">
+                  ✓
+                </div>
+                <div>
+                  <b>Verified business</b>
+                  <p>
+                    {l.name} has confirmed this listing with {site.name}
+                    {l.verified_at ? ` (since ${formatMonth(l.verified_at)})` : ''}.
+                  </p>
+                  <a class="small" href={cfg.account_path}>
+                    Owner? Log in to manage it
+                  </a>
+                </div>
+              </div>
+            ) : (
+              <div class="claim-card">
+                <b>Is this your business?</b>
+                <p>Claim this listing to update its details, show your phone, email and website, and get a Verified badge.</p>
+                <a class="btn block" href={`${cfg.account_path}/claim/${l.slug}`} rel="nofollow">
+                  Claim your business listing
+                </a>
+                <p class="small muted" style="margin:10px 0 0">Free to claim. We check every claim before approving it.</p>
+              </div>
+            )}
           </aside>
         </div>
       </section>

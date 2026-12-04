@@ -23,6 +23,8 @@ export type Listing = {
   logo: string
   hours: string
   status: 'pending' | 'published' | 'rejected' | 'suspended'
+  verified: number // 1 = the business has claimed/confirmed this listing and an admin approved it
+  verified_at: string | null
   admin_note: string
   source: string
   created_at: string

@@ -102,4 +102,13 @@ export const DIRECTORY_CSS = `
 .flash.err{background:#fdecef;border-color:#f3c2cc;color:#9b1c31}
 .inline{display:inline}
 .linkbtn{background:none;border:0;color:var(--c-link);text-decoration:underline;cursor:pointer;font:inherit;padding:0}
+/* claiming and the verified badge */
+.vtick{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:50%;background:#1d9b5f;color:#fff;font-size:.7rem;font-weight:800;margin-left:7px;vertical-align:2px}
+.vbadge{display:inline-flex;align-items:center;gap:5px;font-family:var(--f-body);font-size:.8rem;font-weight:700;background:#e3f5ec;color:#147049;border:1px solid #b8e3cc;padding:4px 11px;border-radius:99px;margin-left:12px;vertical-align:middle;letter-spacing:.01em}
+.vbadge span{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;border-radius:50%;background:#1d9b5f;color:#fff;font-size:.65rem}
+.verified-card{display:flex;gap:14px;align-items:flex-start;border:1px solid #b8e3cc;background:#f1faf5;border-radius:var(--radius);padding:18px}
+.verified-card .vbig{flex-shrink:0;width:38px;height:38px;border-radius:50%;background:#1d9b5f;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.1rem}
+.verified-card b{font-family:var(--f-heading);font-size:1.05rem;color:#147049}.verified-card p{margin:.3em 0 .5em;font-size:.92rem}
+.claim-card{border:2px dashed color-mix(in srgb,var(--c-primary) 70%,var(--c-border));background:color-mix(in srgb,var(--c-primary) 8%,#fff);border-radius:var(--radius);padding:20px}
+.claim-card b{font-family:var(--f-heading);font-size:1.1rem}.claim-card p{font-size:.92rem;margin:.4em 0 1em}
 `

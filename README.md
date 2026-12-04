@@ -188,12 +188,14 @@ Any site becomes a UK business directory when its Settings JSON has a `directory
 
 **Billing:** each business has one Stripe subscription holding all their extras, so they get one card charge a month instead of a 20p Stripe fee on every £1. Adding an extra to a live subscription is charged pro rata on the next bill. Turning one off removes it with a credit; the last one runs to the end of the paid month. Products are created in Stripe automatically on first use.
 
+**Claiming and the Verified badge:** a listing that isn't verified shows a **Claim your business listing** button on its page. A new claimant confirms their email, then gives their name, role and a phone number to check. Their own listings show **Get verified** in their account. You approve it under Directory → **Claims**: the listing moves into their account, goes live if it was waiting, and gets a **Verified** badge on its page and on listing cards. You can also switch the badge on or off by hand on any listing.
+
 **Admin:** Site → **Directory**: approve/reject new listings (owners are emailed), edit any listing, give extras free (trials, partners), sectors (add many at once), places (CSV import), accounts, and monthly revenue.
 
 ### Set up Help Me Search
 
 ```bash
-npx wrangler d1 migrations apply leadgen-cms --remote        # adds the directory tables (0004)
+npx wrangler d1 migrations apply leadgen-cms --remote        # adds the directory tables (0004, 0005)
 pip install requests beautifulsoup4 pillow cairosvg
 python3 scripts/build_helpmesearch.py                         # pulls posts + old listings from the live WordPress site
 node scripts/import.mjs import-data/helpmesearch --api https://cms.easyecommercemarketing.com

@@ -25,6 +25,7 @@ function Tabs(props: { s: Site; on: string }) {
   return (
     <div style="margin:0 0 18px">
       {t('listings', '', 'Listings')}
+      {t('claims', '/claims', 'Claims')}
       {t('subs', '/subscriptions', 'Paid extras')}
       {t('sectors', '/sectors', 'Sectors')}
       {t('places', '/places', 'Places')}
@@ -53,7 +54,7 @@ directoryAdmin.get('/sites/:sid/directory', async (c) => {
   const w = where.join(' AND ')
   const [list, count, stats, sectors] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `SELECT l.id, l.name, l.slug, l.status, l.created_at, l.source, s.name sector_name, p.name place_name, o.email owner_email,
+      `SELECT l.id, l.name, l.slug, l.status, l.verified, l.created_at, l.source, s.name sector_name, p.name place_name, o.email owner_email,
          (SELECT group_concat(DISTINCT x.kind) FROM dir_subscriptions x WHERE x.listing_id = l.id AND x.status = 'active') extras
        FROM dir_listings l LEFT JOIN dir_sectors s ON s.id = l.sector_id LEFT JOIN dir_places p ON p.id = l.place_id LEFT JOIN dir_owners o ON o.id = l.owner_id
        WHERE ${w} ORDER BY (l.status = 'pending') DESC, l.created_at DESC LIMIT ? OFFSET ?`,
@@ -64,8 +65,10 @@ directoryAdmin.get('/sites/:sid/directory', async (c) => {
               (SELECT COUNT(*) FROM dir_listings WHERE site_id = ? AND status = 'pending') pending,
               (SELECT COUNT(*) FROM dir_owners WHERE site_id = ?) owners,
               (SELECT COALESCE(SUM(price), 0) FROM dir_subscriptions WHERE site_id = ? AND status = 'active' AND source = 'stripe') mrr,
-              (SELECT COUNT(*) FROM dir_subscriptions WHERE site_id = ? AND status = 'active' AND kind = 'premium') premium`,
-    ).bind(s.id, s.id, s.id, s.id, s.id),
+              (SELECT COUNT(*) FROM dir_subscriptions WHERE site_id = ? AND status = 'active' AND kind = 'premium') premium,
+              (SELECT COUNT(*) FROM dir_claims WHERE site_id = ? AND status = 'pending') claims,
+              (SELECT COUNT(*) FROM dir_listings WHERE site_id = ? AND verified = 1) verified`,
+    ).bind(s.id, s.id, s.id, s.id, s.id, s.id, s.id),
     c.env.DB.prepare('SELECT id, name FROM dir_sectors WHERE site_id = ? ORDER BY name').bind(s.id),
   ])
   const rows = list.results as any[]
@@ -99,8 +102,12 @@ directoryAdmin.get('/sites/:sid/directory', async (c) => {
           <span>featured spots</span>
         </div>
         <div class="panel">
-          <b>{st.owners}</b>
-          <span>business accounts</span>
+          <b>{st.claims ? <a href={`/sites/${s.id}/directory/claims`}>{st.claims}</a> : 0}</b>
+          <span>claims to check</span>
+        </div>
+        <div class="panel">
+          <b>{st.verified}</b>
+          <span>verified</span>
         </div>
       </div>
       <form class="filters" method="get">
@@ -150,6 +157,7 @@ directoryAdmin.get('/sites/:sid/directory', async (c) => {
               <td class="small">{l.extras || <span class="muted">free</span>}</td>
               <td>
                 <span class={`pill ${PILL[l.status]}`}>{l.status}</span>
+                {l.verified ? <div class="small" style="color:#147049;font-weight:600">✓ verified</div> : null}
               </td>
               <td style="white-space:nowrap">
                 {l.status === 'pending' ? (
@@ -199,7 +207,13 @@ directoryAdmin.post('/sites/:sid/directory/listings/:id/status', async (c) => {
   const l = await listingById(c.env, Number(c.req.param('id')))
   if (!l || l.site_id !== s.id) return c.notFound()
   const note = String(f.note || '').trim()
-  await c.env.DB.prepare(`UPDATE dir_listings SET status = ?, admin_note = ?, updated_at = datetime('now') WHERE id = ?`).bind(status, note, l.id).run()
+  const verified = f.verified === undefined ? l.verified : f.verified === '1' ? 1 : 0
+  await c.env.DB.prepare(
+    `UPDATE dir_listings SET status = ?, admin_note = ?, verified = ?, verified_at = CASE WHEN ? = 1 AND verified = 0 THEN datetime('now') WHEN ? = 0 THEN NULL ELSE verified_at END,
+       updated_at = datetime('now') WHERE id = ?`,
+  )
+    .bind(status, note, verified, verified, verified, l.id)
+    .run()
   await bumpCache(c.env, s.id)
   if (l.status !== status && (status === 'published' || status === 'rejected') && f.notify !== 'no') c.executionCtx.waitUntil(moderationEmail(c.env, s, l, status, note))
   return c.redirect(`/sites/${s.id}/directory?msg=${encodeURIComponent(`${l.name}: ${status}`)}${status === 'published' ? '&status=pending' : ''}`)
@@ -291,6 +305,13 @@ directoryAdmin.get('/sites/:sid/directory/listings/:id', async (c) => {
                 </select>
               </label>
             </div>
+            <label class="field">
+              <span>Verified badge</span>
+              <select name="verified">
+                <option value="0" selected={!l.verified}>Not verified (shows “Claim your business listing”)</option>
+                <option value="1" selected={!!l.verified}>Verified</option>
+              </select>
+            </label>
             <Field label="Note to the owner" name="note" value={l.admin_note} help="shown in their account if rejected" />
             <button class="btn">Update status</button>
           </form>
@@ -471,6 +492,136 @@ directoryAdmin.post('/sites/:sid/directory/extras/:xid/remove', async (c) => {
   await c.env.DB.prepare(`UPDATE dir_subscriptions SET status = 'canceled', updated_at = datetime('now') WHERE id = ?`).bind(Number(c.req.param('xid'))).run()
   await bumpCache(c.env, s.id)
   return c.redirect(`/sites/${s.id}/directory/listings/${x.listing_id}?msg=Removed`)
+})
+
+// ---------------------------------------------------------------- claims
+
+directoryAdmin.get('/sites/:sid/directory/claims', async (c) => {
+  const s = await siteFor(c)
+  if (!s) return c.notFound()
+  const show = c.req.query('show') === 'all' ? 'all' : 'pending'
+  const { results } = await c.env.DB.prepare(
+    `SELECT cl.*, l.name listing, l.slug, l.verified, l.owner_id current_owner, o.email,
+       (SELECT email FROM dir_owners WHERE id = l.owner_id) current_email, sc.name sector_name, p.name place_name
+     FROM dir_claims cl JOIN dir_listings l ON l.id = cl.listing_id JOIN dir_owners o ON o.id = cl.owner_id
+     LEFT JOIN dir_sectors sc ON sc.id = l.sector_id LEFT JOIN dir_places p ON p.id = l.place_id
+     WHERE cl.site_id = ? ${show === 'pending' ? "AND cl.status = 'pending'" : ''} ORDER BY cl.status = 'pending' DESC, cl.created_at DESC LIMIT 300`,
+  )
+    .bind(s.id)
+    .all<any>()
+  return page(
+    <Admin title="Claims" site={s} active="directory" user={c.get('user')} flash={c.req.query('msg')}>
+      <h1>Listing claims</h1>
+      <Tabs s={s} on="claims" />
+      <p class="muted">
+        Approving a claim moves the listing into the claimant's account and gives it the Verified badge. Check it first, for example by calling the business on its own
+        published number. {show === 'pending' ? <a href="?show=all">Show decided claims too</a> : <a href="?">Only pending</a>}
+      </p>
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>Listing</th>
+            <th>Claimed by</th>
+            <th>Details</th>
+            <th>Status</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {results.map((x) => (
+            <tr>
+              <td>
+                <a href={`/sites/${s.id}/directory/listings/${x.listing_id}`}>
+                  <b>{x.listing}</b>
+                </a>
+                <div class="muted small">
+                  {x.sector_name} · {x.place_name}
+                </div>
+                {x.current_owner && x.current_owner !== x.owner_id ? <div class="small" style="color:#b45309">Already in account {x.current_email}</div> : null}
+                {x.current_owner === x.owner_id ? <div class="small muted">Their own listing (verification)</div> : null}
+              </td>
+              <td class="small">
+                <b>{x.name}</b> · {x.role}
+                <div>{x.email}</div>
+                <div>☎ {x.phone}</div>
+              </td>
+              <td class="small" style="max-width:280px">
+                {x.message || <span class="muted">—</span>}
+                <div class="muted">{x.created_at.slice(0, 16)}</div>
+              </td>
+              <td>
+                <span class={`pill ${x.status === 'approved' ? 'published' : 'draft'}`}>{x.status}</span>
+                {x.admin_note ? <div class="small muted">{x.admin_note}</div> : null}
+              </td>
+              <td style="white-space:nowrap">
+                {x.status === 'pending' ? (
+                  <form method="post" action={`/sites/${s.id}/directory/claims/${x.id}`} class="inline">
+                    <button class="btn" name="decision" value="approved" style="padding:5px 12px">
+                      Approve
+                    </button>{' '}
+                    <input name="note" placeholder="Reason if rejecting" style="width:150px" />{' '}
+                    <button class="btn ghost" name="decision" value="rejected" style="padding:5px 12px">
+                      Reject
+                    </button>
+                  </form>
+                ) : null}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!results.length ? <p class="muted">No claims waiting.</p> : null}
+    </Admin>,
+  )
+})
+
+directoryAdmin.post('/sites/:sid/directory/claims/:id', async (c) => {
+  const s = await siteFor(c)
+  if (!s) return c.notFound()
+  const f = await c.req.parseBody()
+  const decision = String(f.decision)
+  const note = String(f.note || '').trim().slice(0, 500)
+  const cl = await c.env.DB.prepare(
+    `SELECT cl.*, o.email, l.name listing, l.slug FROM dir_claims cl JOIN dir_owners o ON o.id = cl.owner_id JOIN dir_listings l ON l.id = cl.listing_id
+     WHERE cl.id = ? AND cl.site_id = ? AND cl.status = 'pending'`,
+  )
+    .bind(Number(c.req.param('id')), s.id)
+    .first<any>()
+  if (!cl || !['approved', 'rejected'].includes(decision)) return c.redirect(`/sites/${s.id}/directory/claims`)
+  const stmts = [c.env.DB.prepare(`UPDATE dir_claims SET status = ?, admin_note = ?, decided_at = datetime('now') WHERE id = ?`).bind(decision, note, cl.id)]
+  if (decision === 'approved') {
+    stmts.push(
+      // the listing moves to the claimant; it's published if it was waiting, and verified
+      c.env.DB.prepare(
+        `UPDATE dir_listings SET owner_id = ?, verified = 1, verified_at = datetime('now'), status = CASE WHEN status = 'pending' THEN 'published' ELSE status END,
+           updated_at = datetime('now') WHERE id = ?`,
+      ).bind(cl.owner_id, cl.listing_id),
+      // other people's claims on the same listing are closed
+      c.env.DB.prepare(`UPDATE dir_claims SET status = 'rejected', admin_note = 'Another claim was approved', decided_at = datetime('now') WHERE listing_id = ? AND status = 'pending' AND id != ?`).bind(
+        cl.listing_id,
+        cl.id,
+      ),
+    )
+  }
+  await c.env.DB.batch(stmts)
+  await bumpCache(c.env, s.id)
+  const cfg = dirConfig(s)
+  const acct = `https://${s.domain}${cfg.account_path}`
+  c.executionCtx.waitUntil(
+    sendEmail(
+      c.env,
+      s,
+      cl.email,
+      decision === 'approved' ? `${cl.listing} is now verified on ${s.name}` : `About your claim for ${cl.listing}`,
+      emailShell(
+        s,
+        decision === 'approved'
+          ? `<p>Hi ${cl.name.split(' ')[0] || 'there'},</p><p>Your claim has been approved: <b>${cl.listing}</b> is now in your account and shows a <b>Verified</b> badge.</p>${emailButton(s, acct, 'Manage your listing')}<p>From your account you can update the details and switch on your phone number, email address and website link.</p>`
+          : `<p>Hi ${cl.name.split(' ')[0] || 'there'},</p><p>We couldn't approve your claim for <b>${cl.listing}</b>.</p>${note ? `<p><b>Why:</b> ${note}</p>` : ''}<p>If you think this is a mistake, reply to this email or contact us through the website.</p>`,
+      ),
+    ),
+  )
+  return c.redirect(`/sites/${s.id}/directory/claims?msg=${encodeURIComponent(`${cl.listing}: claim ${decision}`)}`)
 })
 
 // ---------------------------------------------------------------- paid extras
