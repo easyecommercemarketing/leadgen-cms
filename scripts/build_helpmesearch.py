@@ -390,19 +390,51 @@ def get(url, **kw):
 
 
 def wp_all(endpoint, params=None):
-    """Every item from a WP REST collection (follows X-WP-TotalPages)."""
-    out, page = [], 1
-    while True:
-        r = get(f"{args.wp.rstrip('/')}/wp-json/wp/v2/{endpoint}", params={"per_page": 100, "page": page, **(params or {})})
-        if r.status_code == 400 and page > 1:
-            break
-        if r.status_code != 200:
-            raise RuntimeError(f"{endpoint}: HTTP {r.status_code}")
-        out += r.json()
-        if page >= int(r.headers.get("X-WP-TotalPages", "1")):
-            break
-        page += 1
-    return out
+    """Every item from a WP REST collection (follows X-WP-TotalPages).
+    Busy or plugin-heavy sites often fail (HTTP 500) on 100 items with images embedded, so on a 500
+    it retries with smaller pages, then without _embed (featured images are then fetched one by one)."""
+    params = dict(params or {})
+    for per in (100, 20, 5):
+        for embed in ((True, False) if "_embed" in params else (False,)):
+            q = {k: v for k, v in params.items() if embed or k != "_embed"}
+            try:
+                out, page = [], 1
+                while True:
+                    r = get(f"{args.wp.rstrip('/')}/wp-json/wp/v2/{endpoint}", params={"per_page": per, "page": page, **q})
+                    if r.status_code == 400 and page > 1:
+                        break
+                    if r.status_code != 200:
+                        raise RuntimeError(f"{endpoint}: HTTP {r.status_code}")
+                    out += r.json()
+                    if page >= int(r.headers.get("X-WP-TotalPages", "1")):
+                        break
+                    page += 1
+                if "_embed" in params and not embed:
+                    print(f"  ({endpoint}: read without embedded images, fetching featured images separately)")
+                return out
+            except RuntimeError as e:
+                last = e
+                if "HTTP 500" not in str(e) and "HTTP 502" not in str(e) and "HTTP 503" not in str(e):
+                    raise
+                print(f"  ({e} with {per} per page{' + images' if embed else ''}; retrying smaller)")
+                time.sleep(2)
+    raise last
+
+
+def featured_url(item):
+    """The featured image URL, from _embed when present, otherwise by asking for the media item."""
+    fm = (item.get("_embedded", {}).get("wp:featuredmedia") or [{}])[0]
+    if fm.get("source_url"):
+        return fm["source_url"]
+    mid = item.get("featured_media")
+    if mid:
+        try:
+            r = get(f"{args.wp.rstrip('/')}/wp-json/wp/v2/media/{mid}")
+            if r.status_code == 200:
+                return r.json().get("source_url", "")
+        except Exception:
+            pass
+    return ""
 
 
 saved_images = {}
@@ -537,11 +569,10 @@ def import_rest():
     cats = {c["id"]: (c.get("slug") or "", htmlmod.unescape(c["name"])) for c in wp_all("categories")}
     posts = wp_all("posts", {"_embed": "wp:featuredmedia", "status": "publish"})
     for p in posts:
-        fm = (p.get("_embedded", {}).get("wp:featuredmedia") or [{}])[0]
         y = p.get("yoast_head_json") or {}
         add_post(title=text_of(p["title"]["rendered"]), path=path_of(p["link"]), html=p["content"]["rendered"], date=p.get("date_gmt") or p.get("date"),
                  excerpt=p["excerpt"]["rendered"], cats=[cats[i] for i in p.get("categories", []) if i in cats],
-                 image_url=fm.get("source_url", ""), seo_title=y.get("title", ""), seo_desc=y.get("description", ""))
+                 image_url=featured_url(p), seo_title=y.get("title", ""), seo_desc=y.get("description", ""))
     print(f"  {len(posts)} posts")
     # WordPress pages we don't rebuild: point them at the homepage (listed in the report so you can check)
     try:
@@ -568,11 +599,10 @@ def import_rest():
         for it in items:
             m = it.get("meta") or {}
             cat_ids = it.get("job-categories") or it.get("job_listing_category") or []
-            fm = (it.get("_embedded", {}).get("wp:featuredmedia") or [{}])[0]
             add_listing(slug=it["slug"], name=text_of(it["title"]["rendered"]), sector_names=[tax.get(i, "") for i in cat_ids],
                         location=m.get("_job_location", "") or m.get("_location", ""), html=it["content"]["rendered"],
                         website=m.get("_company_website", ""), email=m.get("_application", "") or m.get("_email", ""), phone=m.get("_phone", ""),
-                        tagline=m.get("_company_tagline", ""), logo_url=fm.get("source_url", ""))
+                        tagline=m.get("_company_tagline", ""), logo_url=featured_url(it))
         print(f"  {len(items)} listings from /{ep}")
         break
     else:
