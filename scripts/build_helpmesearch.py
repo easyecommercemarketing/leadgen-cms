@@ -28,7 +28,7 @@ OUT = os.path.abspath(args.out)
 os.makedirs(f"{OUT}/media", exist_ok=True)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-DOMAIN = "helpmesearch.co.uk"
+DOMAIN = "www.helpmesearch.co.uk"  # the WordPress site is on www, so old URLs keep their host
 NAME = "Help Me Search"
 EMAIL = "help@helpmesearch.co.uk"
 NOW = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
@@ -176,7 +176,7 @@ site = {
     "slug": "helpmesearch",
     "name": NAME,
     "domain": DOMAIN,
-    "aliases": ["www.helpmesearch.co.uk"],
+    "aliases": ["helpmesearch.co.uk"],  # the bare domain redirects to www
     "theme": {
         "colors": {
             "primary": AMBER, "primary_text": NAVY, "accent": CORAL, "dark": NAVY, "cream": CREAM,

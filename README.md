@@ -205,9 +205,9 @@ If the WordPress REST API is blocked, export the site (WP admin → Tools → Ex
 
 **Secrets / settings needed before go-live:**
 1. `RESEND_API_KEY` (login links won't send without it) and verify helpmesearch.co.uk in Resend; `email_from` is `hello@helpmesearch.co.uk`.
-2. `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. In Stripe → Webhooks, send `checkout.session.completed`, `customer.subscription.updated` and `customer.subscription.deleted` to `https://helpmesearch.co.uk/api/stripe-webhook`. Turn on the **Customer portal** (Settings → Billing → Customer portal) so “Billing and invoices” works. Without a Stripe key, extras become requests emailed to you.
+2. `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET`. In Stripe → Webhooks, send `checkout.session.completed`, `customer.subscription.updated` and `customer.subscription.deleted` to `https://www.helpmesearch.co.uk/api/stripe-webhook` (or add them to an existing endpoint: the Worker has one webhook secret for every site). Turn on the **Customer portal** (Settings → Billing → Customer portal) so “Billing and invoices” works. Without a Stripe key, extras become requests emailed to you.
 3. Optional: a Turnstile site key in Settings (`turnstile_sitekey`) to stop spam sign-ups.
-4. Preview at `/preview/<site id>/`, then add `helpmesearch.co.uk` + `www` to the Worker's custom domains.
+4. Preview at `/preview/<site id>/`, then add `www.helpmesearch.co.uk` (main) and `helpmesearch.co.uk` (redirects to www) to the Worker's custom domains.
 
 **Local testing:** add `DEV_SHOW_LOGIN_LINKS=true` to `.dev.vars` to see login links on screen instead of by email.
 
