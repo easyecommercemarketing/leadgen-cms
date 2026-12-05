@@ -13,6 +13,16 @@ export const importApi = new Hono<{
   Variables: { user: string }
 }>()
 
+// Report the real reason for a failure to the import script, instead of a bare "500 Internal Server Error"
+importApi.onError((err, c) => {
+  console.error(`import ${c.req.path}: ${err.stack || err}`)
+  const msg = String((err as Error).message || err)
+  const hint = /no such column|no such table/i.test(msg)
+    ? ' The live database is missing an update: run  npx wrangler d1 migrations apply leadgen-cms --remote  and try again.'
+    : ''
+  return c.json({ error: msg + hint }, 500)
+})
+
 importApi.get('/site/:slug', async (c) => {
   const r = await c.env.DB.prepare('SELECT id FROM sites WHERE slug = ?').bind(c.req.param('slug')).first<{ id: number }>()
   return r ? c.json(r) : c.json({ error: 'no site with that slug' }, 404)

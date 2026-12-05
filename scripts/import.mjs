@@ -57,7 +57,16 @@ async function call(method, path, body, extra = {}) {
         err.fatal = true
         throw err
       }
-      if (!r.ok) throw new Error(`${r.status} ${text.slice(0, 300)}`)
+      if (!r.ok) {
+        let msg = text.slice(0, 300)
+        try {
+          msg = JSON.parse(text).error || msg
+        } catch {}
+        const err = new Error(`${r.status} ${msg}`)
+        // a missing database update won't fix itself by retrying with smaller chunks
+        if (/missing an update|no such column|no such table/i.test(msg)) err.fatal = true
+        throw err
+      }
       return JSON.parse(text)
     } catch (e) {
       if (e.fatal || attempt >= 4) throw e
