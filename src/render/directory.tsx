@@ -60,6 +60,17 @@ function formatMonth(iso: string) {
   return isNaN(d.getTime()) ? '' : d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })
 }
 
+/** OpenStreetMap's licence (ODbL) asks for this credit wherever its data is shown. */
+function OsmCredit() {
+  return (
+    <p class="muted small osm-credit">
+      Some business details © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>.
+    </p>
+  )
+}
+
+const hasOsm = (ls: Listing[]) => ls.some((l) => l.external_id?.startsWith('osm:'))
+
 function initials(name: string) {
   return name
     .replace(/[^A-Za-z0-9 ]/g, '')
@@ -321,6 +332,7 @@ async function sectorPlacePage(env: Env, site: Site, sector: Sector, place: Plac
               <ListingCard site={site} l={l} />
             ))}
             <Pages base={path} page={page} total={total} per={cfg.per_page} />
+            {hasOsm([...all, ...nearbyListings]) ? <OsmCredit /> : null}
             {nearbyListings.length ? (
               <>
                 <h2 style="margin-top:32px">
@@ -411,6 +423,7 @@ async function sectorPage(env: Env, site: Site, sector: Sector, page: number) {
                 ))}
               </div>
               <Pages base={path} page={page} total={total} per={cfg.per_page} />
+              {hasOsm(listings) ? <OsmCredit /> : null}
             </>
           ) : null}
         </div>
@@ -499,6 +512,7 @@ async function placePage(env: Env, site: Site, place: Place, page: number) {
               <ListingCard site={site} l={l} />
             ))}
             <Pages base={path} page={page} total={total} per={cfg.per_page} />
+            {hasOsm([...premium, ...listings]) ? <OsmCredit /> : null}
           </div>
           <aside class="dside">
             <Upsell site={site} place={place} free={free} />
@@ -594,6 +608,7 @@ async function businessPage(env: Env, site: Site, slug: string) {
                 <p style="white-space:pre-line">{l.hours}</p>
               </>
             ) : null}
+            {l.external_id?.startsWith('osm:') ? <OsmCredit /> : null}
           </div>
           <aside class="dside">
             <div class="contact-card">
@@ -657,7 +672,9 @@ async function businessPage(env: Env, site: Site, slug: string) {
                 <a class="btn block" href={`${cfg.account_path}/claim/${l.slug}`} rel="nofollow">
                   Claim your business listing
                 </a>
-                <p class="small muted" style="margin:10px 0 0">Free to claim. We check every claim before approving it.</p>
+                <p class="small muted" style="margin:10px 0 0">
+                  Free to claim. We check every claim before approving it. Want it removed instead? <a href="/contact">Contact us</a>.
+                </p>
               </div>
             )}
           </aside>
@@ -674,6 +691,7 @@ async function businessPage(env: Env, site: Site, slug: string) {
                 <ListingCard site={site} l={x} />
               ))}
             </div>
+            {hasOsm(similar) && !l.external_id?.startsWith('osm:') ? <OsmCredit /> : null}
             <p>
               <a href={`/${sector!.slug}/${place!.slug}`}>
                 See all {sector!.name.toLowerCase()} in {place!.name} →
@@ -842,6 +860,7 @@ export async function renderSearch(env: Env, site: Site, url: URL, base = ''): P
                 <ListingCard site={site} l={l} />
               ))}
               <Pages base={`/search?${sp}`.replace(/\?$/, '')} page={page} total={total} per={cfg.per_page} />
+              {hasOsm(listings) ? <OsmCredit /> : null}
             </>
           ) : title ? (
             <div class="empty">
@@ -1058,6 +1077,7 @@ export function DirectoryBlock(props: { ctx: Ctx; b: Block }) {
                 <ListingCard site={site} l={l} />
               ))}
             </div>
+            {hasOsm(b._listings as Listing[]) ? <OsmCredit /> : null}
           </div>
         </section>
       )

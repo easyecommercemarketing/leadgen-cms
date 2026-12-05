@@ -5,6 +5,7 @@ This notice explains what personal information Help Me Search (helpmesearch.co.u
 ## What we collect
 
 - **If you list a business:** your name and email address (to run your account and send you login links), and the business details you enter. Business contact details you add are shown publicly only while the matching extra is switched on.
+- **Businesses we list from public sources:** some listings start from openly licensed data, mainly [OpenStreetMap](https://www.openstreetmap.org/copyright): a business's name, address, sector, opening hours and published contact details. These listings show no contact details until the business claims them. If it's your business and you'd like it changed or removed, [contact us](/contact) and we'll remove it and keep it off the site.
 - **If you pay for extras:** payments are handled by Stripe. We never see or store your full card details; we keep a record of what you've bought and when.
 - **If you contact us:** what you send us, so we can reply.
 - **When you browse:** basic technical information (such as pages visited) through cookies and analytics, to keep the site working and improve it. We use one essential cookie to keep you logged in to your account.

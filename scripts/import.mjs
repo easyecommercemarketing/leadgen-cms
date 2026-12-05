@@ -139,14 +139,21 @@ async function run() {
       await call('POST', '/directory', { site_id: id, places: places.slice(i, i + 400) })
       process.stdout.write(`\r  places ${Math.min(i + 400, places.length)}/${places.length}`)
     }
-    let n = 0
+    let n = 0, updated = 0
     const missing = []
+    const skipped = { suppressed: 0, duplicate: 0, owned: 0 }
     for (let i = 0; i < listings.length; i += 50) {
-      const r = await call('POST', '/directory', { site_id: id, listings: listings.slice(i, i + 50) })
+      const r = await call('POST', '/directory', { site_id: id, listings: listings.slice(i, i + 50), ...(d.mode ? { mode: d.mode } : {}) })
       n += r.listings
+      updated += r.updated || 0
+      for (const k of Object.keys(skipped)) skipped[k] += r.skipped?.[k] || 0
       missing.push(...r.missing)
+      if (listings.length > 50) process.stdout.write(`\r  listings ${Math.min(i + 50, listings.length)}/${listings.length}`)
     }
-    console.log(`\nDirectory: ${sectors.length} sectors, ${places.length} places, ${n} listings`)
+    console.log(`\nDirectory: ${sectors.length} sectors, ${places.length} places, ${n} new listings${updated ? `, ${updated} refreshed` : ''}`)
+    if (skipped.duplicate) console.log(`  ${skipped.duplicate} skipped: already listed under the same name in the same town`)
+    if (skipped.owned) console.log(`  ${skipped.owned} left alone: claimed or owned by a business`)
+    if (skipped.suppressed) console.log(`  ${skipped.suppressed} skipped: removed earlier (deleted in the CMS)`)
     for (const m of missing) console.log(`  ✗ ${m}`)
   }
 

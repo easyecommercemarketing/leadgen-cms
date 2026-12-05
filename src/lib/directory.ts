@@ -25,6 +25,7 @@ export type Listing = {
   status: 'pending' | 'published' | 'rejected' | 'suspended'
   verified: number // 1 = the business has claimed/confirmed this listing and an admin approved it
   verified_at: string | null
+  external_id: string // where an imported listing came from, e.g. osm:node/123
   admin_note: string
   source: string
   created_at: string

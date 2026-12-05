@@ -212,3 +212,15 @@ If the WordPress REST API is blocked, export the site (WP admin → Tools → Ex
 **Local testing:** add `DEV_SHOW_LOGIN_LINKS=true` to `.dev.vars` to see login links on screen instead of by email.
 
 `scripts/uk_places.json` is every UK town with 5,000+ people (GeoNames, CC BY 4.0), rebuilt with `scripts/make_uk_places.py`. Counties are assigned from the nearest known town, so a few near borders may be off: fix them under Directory → Places.
+
+### Adding businesses in bulk (OpenStreetMap)
+
+`scripts/find_businesses.py` finds real businesses on OpenStreetMap (open data, ODbL) and adds them as free, unclaimed listings, which then show **Claim your business listing**.
+
+```bash
+py -m pip install requests
+py scripts/find_businesses.py --towns "Middlesbrough,Redcar"            # writes a CSV to review
+py scripts/find_businesses.py --county "North Yorkshire" --api https://cms.easyecommercemarketing.com
+```
+
+Pick towns with `--towns`, `--county`, `--region` or `--top N`; limit sectors with `--sectors plumbers,electricians`; add `--pending` to approve each one by hand. Chains are skipped unless `--include-chains`. Re-runs are safe: listings are matched on their OpenStreetMap id, claimed listings are never touched, same-name duplicates are skipped, and a listing deleted in the CMS stays deleted (Directory keeps a removal list). Pages showing this data credit OpenStreetMap contributors, as the licence requires. Be gentle with the free Overpass API: answers are cached for two weeks, so big areas can be run in chunks.
