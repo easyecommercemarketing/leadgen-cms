@@ -3,7 +3,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "leadgen-cms",
   // the Cloudflare account that holds the CMS database; stops wrangler picking another account you belong to
-  "account_id": "c2a568023ecb737be5a681aa16be312",
+  "account_id": "c2a568a023ecb737be5a681aa16be312",
   "main": "src/index.tsx",
   "compatibility_date": "2026-10-01",
   "compatibility_flags": ["nodejs_compat"],
