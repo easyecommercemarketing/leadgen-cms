@@ -19,6 +19,7 @@ import {
   renderRobots,
   renderRss,
   renderSitemap,
+  renderSitemapPart,
 } from './render/views'
 
 // ---------------------------------------------------------------- shared site renderer
@@ -126,6 +127,10 @@ export default {
     const p = url.pathname
     if (p === '/robots.txt') return renderRobots(site)
     if (p === '/sitemap.xml') return cached(site, req, ctx, () => renderSitemap(env, site))
+    if (/^\/sitemap-[a-z]+(-\d+)?\.xml$/.test(p)) {
+      const part = await cached(site, req, ctx, async () => (await renderSitemapPart(env, site, p)) || new Response('Not found', { status: 404 }))
+      return part
+    }
     if (p === '/rss.xml' || p === '/feed') return cached(site, req, ctx, () => renderRss(env, site))
     if (p.startsWith('/media/')) return serveMedia(env, site, decodeURIComponent(p.slice(7)), req)
     if (p === '/api/stripe-webhook' && req.method === 'POST') return handleStripeWebhook(req, env, ctx)

@@ -4,7 +4,7 @@ import { getCategory, getShared, listCategories, listPosts, sitemapEntries } fro
 import { escapeXml, formatDate } from '../lib/util'
 import { renderBlocks, PostCard, type Ctx } from './blocks'
 import { Layout, type Seo } from './layout'
-import { directorySitemap } from './directory'
+import { directorySitemapCounts, directorySitemapHubs, directorySitemapPart, SITEMAP_CHUNK } from './directory'
 
 function ctxFor(env: Env, site: Site, content: Content | null): Ctx {
   const vars: Record<string, string> = { site: site.name, year: String(new Date().getFullYear()) }
@@ -307,30 +307,53 @@ export async function renderNotFound(env: Env, site: Site): Promise<Response> {
 
 // ---------------------------------------------------------------- feeds
 
-export async function renderSitemap(env: Env, site: Site): Promise<Response> {
-  const rows = await sitemapEntries(env, site.id)
-  const blogPath = site.settings.blog?.path || '/blog'
-  const cats = (await listCategories(env, site.id)).filter((c) => c.n > 0)
-  const urls = [
-    ...rows.map((r) => ({ loc: r.path, lastmod: r.lastmod })),
-    { loc: blogPath, lastmod: '' },
-    ...cats.map((c) => ({ loc: `${blogPath}/category/${c.slug}`, lastmod: '' })),
-    ...(site.settings.directory ? await directorySitemap(env, site) : []),
-  ]
+type SitemapUrl = { loc: string; lastmod: string }
+
+function urlset(site: Site, urls: SitemapUrl[]): Response {
   const seen = new Set<string>()
   const xml =
     '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
     urls
       .filter((u) => (seen.has(u.loc) ? false : (seen.add(u.loc), true)))
-      .map(
-        (u) =>
-          `<url><loc>${escapeXml(`https://${site.domain}${u.loc}`)}</loc>${
-            u.lastmod ? `<lastmod>${u.lastmod.slice(0, 10)}</lastmod>` : ''
-          }</url>`,
-      )
+      .map((u) => `<url><loc>${escapeXml(`https://${site.domain}${u.loc}`)}</loc>${u.lastmod ? `<lastmod>${u.lastmod.slice(0, 10)}</lastmod>` : ''}</url>`)
       .join('\n') +
     '\n</urlset>\n'
   return new Response(xml, { headers: { 'content-type': 'application/xml; charset=utf-8' } })
+}
+
+async function pageUrls(env: Env, site: Site): Promise<SitemapUrl[]> {
+  const rows = await sitemapEntries(env, site.id)
+  const blogPath = site.settings.blog?.path || '/blog'
+  const cats = (await listCategories(env, site.id)).filter((c) => c.n > 0)
+  return [
+    ...rows.map((r) => ({ loc: r.path, lastmod: r.lastmod })),
+    { loc: blogPath, lastmod: '' },
+    ...cats.map((c) => ({ loc: `${blogPath}/category/${c.slug}`, lastmod: '' })),
+  ]
+}
+
+/** /sitemap.xml. Directory sites get an index of smaller files, because they can pass Google's 50,000-URL limit. */
+export async function renderSitemap(env: Env, site: Site): Promise<Response> {
+  if (!site.settings.directory) return urlset(site, await pageUrls(env, site))
+  const { combos, businesses } = await directorySitemapCounts(env, site)
+  const files = ['/sitemap-pages.xml']
+  for (let i = 1; i <= Math.ceil(combos / SITEMAP_CHUNK); i++) files.push(`/sitemap-areas-${i}.xml`)
+  for (let i = 1; i <= Math.ceil(businesses / SITEMAP_CHUNK); i++) files.push(`/sitemap-businesses-${i}.xml`)
+  const xml =
+    '<?xml version="1.0" encoding="UTF-8"?>\n<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' +
+    files.map((f) => `<sitemap><loc>https://${site.domain}${f}</loc></sitemap>`).join('\n') +
+    '\n</sitemapindex>\n'
+  return new Response(xml, { headers: { 'content-type': 'application/xml; charset=utf-8' } })
+}
+
+/** The parts listed by the sitemap index: /sitemap-pages.xml, /sitemap-areas-N.xml, /sitemap-businesses-N.xml */
+export async function renderSitemapPart(env: Env, site: Site, path: string): Promise<Response | null> {
+  if (!site.settings.directory) return null
+  if (path === '/sitemap-pages.xml') return urlset(site, [...(await pageUrls(env, site)), ...(await directorySitemapHubs(env, site))])
+  const m = path.match(/^\/sitemap-(areas|businesses)-(\d+)\.xml$/)
+  if (!m) return null
+  const urls = await directorySitemapPart(env, site, m[1] as 'areas' | 'businesses', Number(m[2]))
+  return urls.length ? urlset(site, urls) : null
 }
 
 export function renderRobots(site: Site): Response {

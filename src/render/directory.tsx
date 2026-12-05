@@ -64,7 +64,11 @@ function formatMonth(iso: string) {
 function OsmCredit() {
   return (
     <p class="muted small osm-credit">
-      Some business details © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>.
+      Some business details ©{' '}
+      <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">
+        OpenStreetMap contributors
+      </a>
+      .
     </p>
   )
 }
@@ -161,7 +165,9 @@ function SearchBar(props: { site: Site; q?: string; where?: string; big?: boolea
 }
 
 // Suggests towns as you type (tiny, no library). Included once per page that has a place input.
-const PLACE_JS = raw(`<script>(function(){var t;document.querySelectorAll('input.place-input').forEach(function(i){if(i.dataset.ok)return;i.dataset.ok=1;var id='pl'+Math.random().toString(36).slice(2);var d=document.createElement('datalist');d.id=id;document.body.appendChild(d);i.setAttribute('list',id);i.addEventListener('input',function(){clearTimeout(t);var v=i.value.trim();if(v.length<2)return;t=setTimeout(function(){fetch((window.DIR_BASE||'')+'/api/directory/places?q='+encodeURIComponent(v)).then(function(r){return r.json()}).then(function(a){d.innerHTML='';a.forEach(function(p){var o=document.createElement('option');o.value=p.name;o.label=p.county||'';d.appendChild(o)})}).catch(function(){})},180)})})})()</script>`)
+const PLACE_JS = raw(
+  `<script>(function(){var t;document.querySelectorAll('input.place-input').forEach(function(i){if(i.dataset.ok)return;i.dataset.ok=1;var id='pl'+Math.random().toString(36).slice(2);var d=document.createElement('datalist');d.id=id;document.body.appendChild(d);i.setAttribute('list',id);i.addEventListener('input',function(){clearTimeout(t);var v=i.value.trim();if(v.length<2)return;t=setTimeout(function(){fetch((window.DIR_BASE||'')+'/api/directory/places?q='+encodeURIComponent(v)).then(function(r){return r.json()}).then(function(a){d.innerHTML='';a.forEach(function(p){var o=document.createElement('option');o.value=p.name;o.label=p.county||'';d.appendChild(o)})}).catch(function(){})},180)})})})()</script>`,
+)
 
 function Upsell(props: { site: Site; sector?: Sector | null; place: Place; free: boolean }) {
   const cfg = dirConfig(props.site)
@@ -175,7 +181,8 @@ function Upsell(props: { site: Site; sector?: Sector | null; place: Place; free:
       <div>
         <b>Want to be first on this page?</b>
         <p>
-          Get a featured spot at the top of {props.sector ? `${props.sector.name} in ${props.place.name}` : `businesses in ${props.place.name}`} from {money(from)} a month.
+          Get a featured spot at the top of {props.sector ? `${props.sector.name} in ${props.place.name}` : `businesses in ${props.place.name}`} from{' '}
+          {money(from)} a month.
         </p>
       </div>
       <a class="btn" href={`${cfg.account_path}/premium?${q}`} rel="nofollow">
@@ -195,7 +202,9 @@ function ListCta(props: { site: Site; sector?: Sector | null; place?: Place | nu
           Are you {who}
           {props.place ? ` in ${props.place.name}` : ''}?
         </h2>
-        <p>List your business on {props.site.name} for free. Add your phone number, email or website for just {money(cfg.addons[0]?.price ?? 1)} a month each.</p>
+        <p>
+          List your business on {props.site.name} for free. Add your phone number, email or website for just {money(cfg.addons[0]?.price ?? 1)} a month each.
+        </p>
         <div class="btns" style="justify-content:center">
           <a class="btn lg" href={cfg.add_path}>
             Add your free listing
@@ -377,11 +386,18 @@ async function sectorPage(env: Env, site: Site, sector: Sector, page: number) {
   const seen = new Set(withListings.map((p) => p.id))
   const intro = sector.intro
     ? sector.intro
-    : fillCopy(cfg.copy.sector_intro || 'Find trusted local {{sector_lower}} anywhere in the UK. Pick your town to see {{sector_lower}} near you, or search below.', { sector })
+    : fillCopy(
+        cfg.copy.sector_intro || 'Find trusted local {{sector_lower}} anywhere in the UK. Pick your town to see {{sector_lower}} near you, or search below.',
+        { sector },
+      )
   const path = `/${sector.slug}`
   const seo: Seo = {
     title: `${sector.name} Near You – UK Directory${page > 1 ? ` – Page ${page}` : ''} | ${site.name}`,
-    description: `Find ${sector.name.toLowerCase()} in your town. Browse ${total || ''} local ${sector.name.toLowerCase()} across the UK on ${site.name}.`.replace('  ', ' '),
+    description:
+      `Find ${sector.name.toLowerCase()} in your town. Browse ${total || ''} local ${sector.name.toLowerCase()} across the UK on ${site.name}.`.replace(
+        '  ',
+        ' ',
+      ),
     path: path + (page > 1 ? `?page=${page}` : ''),
     jsonld: [crumbsLd(site, [['Home', '/'], ['Sectors', '/sectors'], [sector.name]]), ...(listings.length ? [itemListLd(site, listings)] : [])],
   }
@@ -405,7 +421,10 @@ async function sectorPage(env: Env, site: Site, sector: Sector, page: number) {
       <section class="sec tight">
         <div class="wrap">
           {withListings.length ? (
-            <LinkCloud title={`Towns with ${sector.name.toLowerCase()} listed`} links={withListings.map((p) => ({ href: `/${sector.slug}/${p.slug}`, label: p.name, n: p.n }))} />
+            <LinkCloud
+              title={`Towns with ${sector.name.toLowerCase()} listed`}
+              links={withListings.map((p) => ({ href: `/${sector.slug}/${p.slug}`, label: p.name, n: p.n }))}
+            />
           ) : null}
           <LinkCloud
             title={`${sector.name} by town`}
@@ -439,7 +458,12 @@ async function sectorPage(env: Env, site: Site, sector: Sector, page: number) {
 async function placePage(env: Env, site: Site, place: Place, page: number) {
   const cfg = dirConfig(site)
   const premium = page === 1 ? await premiumFor(env, site, null, place.id) : []
-  const { listings, total } = await findListings(env, site.id, { placeId: place.id, exclude: premium.map((p) => p.id), limit: cfg.per_page, offset: (page - 1) * cfg.per_page })
+  const { listings, total } = await findListings(env, site.id, {
+    placeId: place.id,
+    exclude: premium.map((p) => p.id),
+    limit: cfg.per_page,
+    offset: (page - 1) * cfg.per_page,
+  })
   if (page > 1 && !listings.length) return null
   const [sectors, near] = await Promise.all([listSectors(env, site.id, place.id), nearbyPlaces(env, place, 16)])
   const slots = cfg.premium.filter((p) => p.scope === 'place')
@@ -448,7 +472,8 @@ async function placePage(env: Env, site: Site, place: Place, page: number) {
   const count = total + premium.length
   const path = `/locations/${place.slug}`
   const intro = fillCopy(
-    cfg.copy.place_intro || 'Find local businesses in {{place}}{{county_suffix}}: tradespeople, professional services, shops and more. Choose a sector to see who is listed near you.',
+    cfg.copy.place_intro ||
+      'Find local businesses in {{place}}{{county_suffix}}: tradespeople, professional services, shops and more. Choose a sector to see who is listed near you.',
     { place },
   ).replace('{{county_suffix}}', place.county && place.county !== place.name ? `, ${place.county}` : '')
   const groups = new Map<string, (Sector & { n: number })[]>()
@@ -592,7 +617,11 @@ async function businessPage(env: Env, site: Site, slug: string) {
                 {place ? <a href={`/locations/${place.slug}`}>{place.name}</a> : null}
                 {place?.county && place.county !== place.name ? `, ${place.county}` : ''}
               </div>
-              {l.tagline ? <p class="lead" style="margin:.4em 0 0">{l.tagline}</p> : null}
+              {l.tagline ? (
+                <p class="lead" style="margin:.4em 0 0">
+                  {l.tagline}
+                </p>
+              ) : null}
             </div>
           </div>
         </div>
@@ -601,7 +630,14 @@ async function businessPage(env: Env, site: Site, slug: string) {
         <div class="wrap dgrid">
           <div class="prose">
             <h2>About {l.name}</h2>
-            {l.description ? paragraphs(l.description).map((p) => <p>{p}</p>) : <p>{l.name} is listed on {site.name}{what ? ` as ${aOrAn(what)} ${what}` : ''}.</p>}
+            {l.description ? (
+              paragraphs(l.description).map((p) => <p>{p}</p>)
+            ) : (
+              <p>
+                {l.name} is listed on {site.name}
+                {what ? ` as ${aOrAn(what)} ${what}` : ''}.
+              </p>
+            )}
             {l.hours ? (
               <>
                 <h3>Opening hours</h3>
@@ -717,7 +753,12 @@ async function sectorsIndex(env: Env, site: Site) {
   return html(
     <Layout
       site={site}
-      seo={{ title: `Business Sectors A–Z | ${site.name}`, description: `Browse every business sector on ${site.name}, from accountants to window cleaners.`, path: '/sectors', jsonld: [crumbsLd(site, [['Home', '/'], ['Sectors']])] }}
+      seo={{
+        title: `Business Sectors A–Z | ${site.name}`,
+        description: `Browse every business sector on ${site.name}, from accountants to window cleaners.`,
+        path: '/sectors',
+        jsonld: [crumbsLd(site, [['Home', '/'], ['Sectors']])],
+      }}
       bodyClass="dir"
     >
       <section class="dhead">
@@ -768,7 +809,12 @@ async function locationsIndex(env: Env, site: Site) {
   return html(
     <Layout
       site={site}
-      seo={{ title: `UK Towns and Cities | Local Business Directory | ${site.name}`, description: `Find local businesses in every UK town and city on ${site.name}.`, path: '/locations', jsonld: [crumbsLd(site, [['Home', '/'], ['Locations']])] }}
+      seo={{
+        title: `UK Towns and Cities | Local Business Directory | ${site.name}`,
+        description: `Find local businesses in every UK town and city on ${site.name}.`,
+        path: '/locations',
+        jsonld: [crumbsLd(site, [['Home', '/'], ['Locations']])],
+      }}
       bodyClass="dir"
     >
       <section class="dhead">
@@ -815,7 +861,12 @@ export async function renderSearch(env: Env, site: Site, url: URL, base = ''): P
   const where = (url.searchParams.get('where') || '').trim().slice(0, 80)
   const page = Math.max(1, parseInt(url.searchParams.get('page') || '1', 10) || 1)
   const cfg = dirConfig(site)
-  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim()
+  const norm = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9 ]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
   const nq = norm(q)
   const nw = norm(where)
 
@@ -828,8 +879,12 @@ export async function renderSearch(env: Env, site: Site, url: URL, base = ''): P
   let place: Place | null = null
   if (nw) {
     place =
-      (await env.DB.prepare('SELECT * FROM dir_places WHERE site_id = ? AND lower(name) = ? ORDER BY population DESC LIMIT 1').bind(site.id, nw).first<Place>()) ||
-      (await env.DB.prepare('SELECT * FROM dir_places WHERE site_id = ? AND lower(name) LIKE ? ORDER BY population DESC LIMIT 1').bind(site.id, `${nw}%`).first<Place>())
+      (await env.DB.prepare('SELECT * FROM dir_places WHERE site_id = ? AND lower(name) = ? ORDER BY population DESC LIMIT 1')
+        .bind(site.id, nw)
+        .first<Place>()) ||
+      (await env.DB.prepare('SELECT * FROM dir_places WHERE site_id = ? AND lower(name) LIKE ? ORDER BY population DESC LIMIT 1')
+        .bind(site.id, `${nw}%`)
+        .first<Place>())
   }
   // an exact sector and/or town goes straight to its page
   if (sector && place) return Response.redirect(new URL(`${base}/${sector.slug}/${place.slug}`, url).toString(), 302)
@@ -837,7 +892,9 @@ export async function renderSearch(env: Env, site: Site, url: URL, base = ''): P
   if (place && !nq) return Response.redirect(new URL(`${base}/locations/${place.slug}`, url).toString(), 302)
 
   const { listings, total } =
-    nq || place ? await findListings(env, site.id, { q: nq ? q : undefined, placeId: place?.id, limit: cfg.per_page, offset: (page - 1) * cfg.per_page }) : { listings: [], total: 0 }
+    nq || place
+      ? await findListings(env, site.id, { q: nq ? q : undefined, placeId: place?.id, limit: cfg.per_page, offset: (page - 1) * cfg.per_page })
+      : { listings: [], total: 0 }
   const title = [q && `“${q}”`, place ? `in ${place.name}` : where ? `in “${where}”` : ''].filter(Boolean).join(' ')
   const sp = new URLSearchParams({ ...(q ? { q } : {}), ...(where ? { where } : {}) })
   const res = await html(
@@ -925,28 +982,52 @@ export async function renderDirectoryPath(env: Env, site: Site, path: string, pa
 }
 
 /** Extra sitemap URLs: sectors, towns and sector+town pages with listings, and every business. */
-export async function directorySitemap(env: Env, site: Site) {
-  const [sectors, places, combos, biz] = await env.DB.batch([
+// Sitemaps for directory sites are split: Google takes at most 50,000 URLs per file.
+export const SITEMAP_CHUNK = 40000
+
+const COMBOS_SQL = `SELECT DISTINCT s.slug sector, p.slug place FROM dir_listings l JOIN dir_sectors s ON s.id = l.sector_id JOIN dir_places p ON p.id = l.place_id
+   WHERE l.site_id = ?1 AND l.status = 'published'
+   UNION SELECT s.slug, p.slug FROM dir_subscriptions x JOIN dir_sectors s ON s.id = x.sector_id JOIN dir_places p ON p.id = x.place_id
+   WHERE x.site_id = ?1 AND x.kind = 'premium' AND x.status = 'active'`
+
+/** How many sector+town pages and business pages the sitemap has. */
+export async function directorySitemapCounts(env: Env, site: Site) {
+  const [combos, biz] = await env.DB.batch([
+    env.DB.prepare(`SELECT COUNT(*) n FROM (${COMBOS_SQL})`).bind(site.id),
+    env.DB.prepare(`SELECT COUNT(*) n FROM dir_listings WHERE site_id = ? AND status = 'published'`).bind(site.id),
+  ])
+  return { combos: (combos.results[0] as { n: number }).n, businesses: (biz.results[0] as { n: number }).n }
+}
+
+/** Sector and town hub pages (sitemap-pages.xml). */
+export async function directorySitemapHubs(env: Env, site: Site) {
+  const [sectors, places] = await env.DB.batch([
     env.DB.prepare('SELECT slug FROM dir_sectors WHERE site_id = ? ORDER BY sort, name').bind(site.id),
     env.DB.prepare(
       `SELECT DISTINCT p.slug FROM dir_places p JOIN dir_listings l ON l.place_id = p.id AND l.status = 'published' WHERE p.site_id = ? ORDER BY p.slug`,
     ).bind(site.id),
-    env.DB.prepare(
-      `SELECT DISTINCT s.slug sector, p.slug place FROM dir_listings l JOIN dir_sectors s ON s.id = l.sector_id JOIN dir_places p ON p.id = l.place_id
-       WHERE l.site_id = ? AND l.status = 'published'
-       UNION SELECT s.slug, p.slug FROM dir_subscriptions x JOIN dir_sectors s ON s.id = x.sector_id JOIN dir_places p ON p.id = x.place_id
-       WHERE x.site_id = ? AND x.kind = 'premium' AND x.status = 'active'`,
-    ).bind(site.id, site.id),
-    env.DB.prepare(`SELECT slug, updated_at FROM dir_listings WHERE site_id = ? AND status = 'published' ORDER BY slug`).bind(site.id),
   ])
   return [
     { loc: '/sectors', lastmod: '' },
     { loc: '/locations', lastmod: '' },
     ...(sectors.results as { slug: string }[]).map((s) => ({ loc: `/${s.slug}`, lastmod: '' })),
     ...(places.results as { slug: string }[]).map((p) => ({ loc: `/locations/${p.slug}`, lastmod: '' })),
-    ...(combos.results as { sector: string; place: string }[]).map((c) => ({ loc: `/${c.sector}/${c.place}`, lastmod: '' })),
-    ...(biz.results as { slug: string; updated_at: string }[]).map((b) => ({ loc: `/business/${b.slug}`, lastmod: b.updated_at })),
   ]
+}
+
+/** One file's worth (page n, from 1) of sector+town pages or business pages. */
+export async function directorySitemapPart(env: Env, site: Site, kind: 'areas' | 'businesses', n: number) {
+  const off = (n - 1) * SITEMAP_CHUNK
+  if (kind === 'areas') {
+    const { results } = await env.DB.prepare(`${COMBOS_SQL} ORDER BY 1, 2 LIMIT ?2 OFFSET ?3`)
+      .bind(site.id, SITEMAP_CHUNK, off)
+      .all<{ sector: string; place: string }>()
+    return results.map((c) => ({ loc: `/${c.sector}/${c.place}`, lastmod: '' }))
+  }
+  const { results } = await env.DB.prepare(`SELECT slug, updated_at FROM dir_listings WHERE site_id = ? AND status = 'published' ORDER BY id LIMIT ? OFFSET ?`)
+    .bind(site.id, SITEMAP_CHUNK, off)
+    .all<{ slug: string; updated_at: string }>()
+  return results.map((b) => ({ loc: `/business/${b.slug}`, lastmod: b.updated_at }))
 }
 
 // ---------------------------------------------------------------- blocks for normal pages
@@ -1148,7 +1229,9 @@ export function DirectoryBlock(props: { ctx: Ctx; b: Block }) {
               <>
                 <div class="center" style="margin:44px 0 22px">
                   <h3 style="font-size:1.45rem;margin-bottom:.3em">{b.premium_heading || 'Featured spots: be first on the page'}</h3>
-                  <p class="muted" style="margin:0">{b.premium_intro || 'Limited spots on each page, so your business stands out above the free listings.'}</p>
+                  <p class="muted" style="margin:0">
+                    {b.premium_intro || 'Limited spots on each page, so your business stands out above the free listings.'}
+                  </p>
                 </div>
                 <div class={`plans${cfg.premium.length === 3 ? ' three' : ''}`}>
                   {cfg.premium.map((p) => (
@@ -1172,7 +1255,11 @@ export function DirectoryBlock(props: { ctx: Ctx; b: Block }) {
                 </div>
               </>
             ) : null}
-            {b.note ? <p class="muted center small" style="margin-top:18px">{b.note}</p> : null}
+            {b.note ? (
+              <p class="muted center small" style="margin-top:18px">
+                {b.note}
+              </p>
+            ) : null}
           </div>
         </section>
       )
@@ -1268,7 +1355,10 @@ function SignupForm(props: { ctx: Ctx; b: Block }) {
                 <input id="d-postcode" name="postcode" maxlength={10} />
               </div>
               <h3 class="full" style="margin-top:8px">
-                Contact details <span class="muted small" style="font-weight:400">shown when you switch on the add-on</span>
+                Contact details{' '}
+                <span class="muted small" style="font-weight:400">
+                  shown when you switch on the add-on
+                </span>
               </h3>
               {cfg.addons.map((a) => (
                 <div class="addon full">
@@ -1278,7 +1368,9 @@ function SignupForm(props: { ctx: Ctx; b: Block }) {
                   <input
                     name={a.key}
                     type={a.key === 'email' ? 'email' : a.key === 'phone' ? 'tel' : a.key === 'website' ? 'url' : 'text'}
-                    placeholder={a.key === 'website' ? 'https://' : a.key === 'phone' ? '01234 567890' : a.key === 'email' ? 'enquiries@yourbusiness.co.uk' : ''}
+                    placeholder={
+                      a.key === 'website' ? 'https://' : a.key === 'phone' ? '01234 567890' : a.key === 'email' ? 'enquiries@yourbusiness.co.uk' : ''
+                    }
                     maxlength={200}
                   />
                 </div>

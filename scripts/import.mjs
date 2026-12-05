@@ -10,7 +10,7 @@
 //
 // Safe to re-run: everything is an upsert, and media files already uploaded are skipped.
 
-import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync, statSync, writeFileSync, unlinkSync } from 'node:fs'
 import { join, extname } from 'node:path'
 
 const args = process.argv.slice(2)
@@ -19,7 +19,7 @@ const api = (args[args.indexOf('--api') + 1] || 'http://localhost:8787').replace
 const force = args.includes('--force') // overwrite pages even if they were edited in the CMS
 const only = args.includes('--only') ? args[args.indexOf('--only') + 1].split(',') : null
 if (!dir) {
-  console.error('Usage: node scripts/import.mjs <data-dir> --api <cms url> [--only site,media,shared,content,directory,settings,redirects] [--force]')
+  console.error('Usage: node scripts/import.mjs <data-dir> --api <cms url> [--only site,media,shared,content,directory,settings,redirects] [--force] [--batch 100] [--restart]')
   process.exit(1)
 }
 
@@ -139,17 +139,45 @@ async function run() {
       await call('POST', '/directory', { site_id: id, places: places.slice(i, i + 400) })
       process.stdout.write(`\r  places ${Math.min(i + 400, places.length)}/${places.length}`)
     }
+    // Listings go in chunks. A chunk the CMS can't take is retried smaller, and progress is saved to
+    // directory.progress.json so a re-run carries on where it stopped (--restart starts again from the top).
     let n = 0, updated = 0
     const missing = []
     const skipped = { suppressed: 0, duplicate: 0, owned: 0 }
-    for (let i = 0; i < listings.length; i += 50) {
-      const r = await call('POST', '/directory', { site_id: id, listings: listings.slice(i, i + 50), ...(d.mode ? { mode: d.mode } : {}) })
+    const progressFile = join(dir, 'directory.progress.json')
+    let start = 0
+    if (existsSync(progressFile) && !args.includes('--restart')) {
+      const p = JSON.parse(readFileSync(progressFile, 'utf8'))
+      if (p.total === listings.length && p.done < listings.length) {
+        start = p.done
+        console.log(`  carrying on from listing ${start + 1} of ${listings.length} (add --restart to start again)`)
+      }
+    }
+    let size = Number(args.includes('--batch') ? args[args.indexOf('--batch') + 1] : 100) || 100
+    for (let i = start; i < listings.length; ) {
+      const chunk = listings.slice(i, i + size)
+      let r
+      try {
+        r = await call('POST', '/directory', { site_id: id, listings: chunk, ...(d.mode ? { mode: d.mode } : {}) })
+      } catch (e) {
+        if (e.fatal) throw e
+        if (size > 5) {
+          size = Math.max(5, Math.floor(size / 2))
+          process.stdout.write(`\n  the CMS struggled with that chunk (${String(e.message).slice(0, 80)}); trying ${size} at a time\n`)
+          continue
+        }
+        writeFileSync(progressFile, JSON.stringify({ done: i, total: listings.length }))
+        throw new Error(`Stopped at listing ${i + 1} of ${listings.length}: ${e.message}\nRun the same command again to carry on from there.`)
+      }
       n += r.listings
       updated += r.updated || 0
       for (const k of Object.keys(skipped)) skipped[k] += r.skipped?.[k] || 0
       missing.push(...r.missing)
-      if (listings.length > 50) process.stdout.write(`\r  listings ${Math.min(i + 50, listings.length)}/${listings.length}`)
+      i += chunk.length
+      writeFileSync(progressFile, JSON.stringify({ done: i, total: listings.length }))
+      if (listings.length > 50) process.stdout.write(`\r  listings ${i}/${listings.length}   `)
     }
+    if (existsSync(progressFile)) unlinkSync(progressFile)
     console.log(`\nDirectory: ${sectors.length} sectors, ${places.length} places, ${n} new listings${updated ? `, ${updated} refreshed` : ''}`)
     if (skipped.duplicate) console.log(`  ${skipped.duplicate} skipped: already listed under the same name in the same town`)
     if (skipped.owned) console.log(`  ${skipped.owned} left alone: claimed or owned by a business`)
