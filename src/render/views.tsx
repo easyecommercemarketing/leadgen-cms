@@ -357,7 +357,9 @@ export async function renderSitemapPart(env: Env, site: Site, path: string): Pro
 }
 
 export function renderRobots(site: Site): Response {
-  return new Response(`User-agent: *\nAllow: /\nDisallow: /api/\n\nSitemap: https://${site.domain}/sitemap.xml\n`, {
+  // directory sites: keep crawlers off search results and the business account area
+  const extra = site.settings.directory ? `Disallow: /search\nDisallow: ${site.settings.directory.account_path || '/account'}\n` : ''
+  return new Response(`User-agent: *\nAllow: /\nDisallow: /api/\n${extra}\nSitemap: https://${site.domain}/sitemap.xml\n`, {
     headers: { 'content-type': 'text/plain; charset=utf-8' },
   })
 }

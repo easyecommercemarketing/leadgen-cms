@@ -423,7 +423,7 @@ async function importExternal(DB: D1Database, sid: number, items: ExtListing[], 
     const ids = placeIds.slice(i, i + 40)
     const rows = await inChunks<{ n: string; place_id: number }>(
       DB,
-      `SELECT lower(name) n, place_id FROM dir_listings WHERE site_id = ? AND place_id IN (${ids.map(() => '?').join(',')}) AND lower(name) IN (IN_LIST)`,
+      `SELECT lower(name) n, place_id FROM dir_listings WHERE site_id = ? AND place_id IN (${ids.map(() => '?').join(',')}) AND name COLLATE NOCASE IN (IN_LIST)`,
       [sid, ...ids],
       items.map((x) => x.name.trim().toLowerCase()),
       50,

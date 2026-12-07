@@ -16,6 +16,9 @@ import {
   popularPlaces,
   premiumFor,
   premiumTaken,
+  allPlacesWithCounts,
+  sectorCountsIn,
+  COUNT_CAP,
   sectorBySlug,
   visibleContact,
   type Listing,
@@ -74,6 +77,20 @@ function OsmCredit() {
 }
 
 const hasOsm = (ls: Listing[]) => ls.some((l) => l.external_id?.startsWith('osm:'))
+
+/** "1,000+" when a count hit the cap (counting every row costs a database read per row). */
+const countLabel = (n: number) => (n > COUNT_CAP ? `${COUNT_CAP.toLocaleString('en-GB')}+` : n.toLocaleString('en-GB'))
+
+/** Listing counts for a set of places across all sectors. */
+async function sectorCountsInAll(env: Env, siteId: number, placeIds: number[]) {
+  if (!placeIds.length) return new Map<number, number>()
+  const { results } = await env.DB.prepare(
+    `SELECT place_id k, COUNT(*) n FROM dir_listings WHERE site_id = ? AND status = 'published' AND place_id IN (${placeIds.map(() => '?').join(',')}) GROUP BY place_id`,
+  )
+    .bind(siteId, ...placeIds)
+    .all<{ k: number; n: number }>()
+  return new Map(results.map((r) => [r.k, r.n]))
+}
 
 function initials(name: string) {
   return name
@@ -268,17 +285,20 @@ async function sectorPlacePage(env: Env, site: Site, sector: Sector, place: Plac
     offset: (page - 1) * cfg.per_page,
   })
   if (page > 1 && !listings.length) return null
-  const [near, sectors] = await Promise.all([nearbyPlaces(env, place, 16), listSectors(env, site.id, place.id)])
+  const [near, sectors] = await Promise.all([nearbyPlaces(env, place, 24), listSectors(env, site.id, place.id)])
+  // link only to nearby pages that have listings: empty ones are noindex, and crawling them wastes reads
+  const nearCounts = await sectorCountsIn(
+    env,
+    site.id,
+    sector.id,
+    near.map((p) => p.id),
+  )
+  const nearWith = near.filter((p) => nearCounts.get(p.id))
   // nothing here yet: show the same trade in the nearest towns
-  let nearbyListings: Listing[] = []
-  if (!total && !premium.length) {
-    for (const p of near.slice(0, 8)) {
-      const r = await findListings(env, site.id, { sectorId: sector.id, placeId: p.id, limit: 3 })
-      nearbyListings.push(...r.listings)
-      if (nearbyListings.length >= 6) break
-    }
-    nearbyListings = nearbyListings.slice(0, 6)
-  }
+  const nearbyListings: Listing[] =
+    !total && !premium.length && nearWith.length
+      ? (await findListings(env, site.id, { sectorId: sector.id, placeIds: nearWith.slice(0, 8).map((p) => p.id), limit: 6 })).listings
+      : []
   const slots = cfg.premium.filter((p) => p.scope === 'sector_place')
   let free = false
   for (const p of slots) if ((await premiumTaken(env, site.id, p.key, sector.id, place.id)) < p.slots) free = true
@@ -294,7 +314,7 @@ async function sectorPlacePage(env: Env, site: Site, sector: Sector, place: Plac
   const seo: Seo = {
     title: `${sector.name} in ${place.name}${page > 1 ? ` – Page ${page}` : ''} | ${site.name}`,
     description: count
-      ? `Find ${sector.name.toLowerCase()} in ${place.name}. Compare ${count} local ${count === 1 ? 'business' : 'businesses'} and contact them directly on ${site.name}.`
+      ? `Find ${sector.name.toLowerCase()} in ${place.name}. Compare ${countLabel(count)} local ${count === 1 ? 'business' : 'businesses'} and contact them directly on ${site.name}.`
       : `Looking for ${sector.name.toLowerCase()} in ${place.name}? See ${sector.name.toLowerCase()} near ${place.name} and list your business free on ${site.name}.`,
     path: path + (page > 1 ? `?page=${page}` : ''),
     noindex: count === 0,
@@ -324,7 +344,7 @@ async function sectorPlacePage(env: Env, site: Site, sector: Sector, place: Plac
             ) : null}
             {count ? (
               <p class="count">
-                {count} {count === 1 ? 'business' : 'businesses'} listed
+                {countLabel(count)} {count === 1 ? 'business' : 'businesses'} listed
               </p>
             ) : (
               <div class="empty">
@@ -355,7 +375,10 @@ async function sectorPlacePage(env: Env, site: Site, sector: Sector, place: Plac
           </div>
           <aside class="dside">
             <Upsell site={site} sector={sector} place={place} free={free} />
-            <LinkCloud title={`${sector.name} near ${place.name}`} links={near.map((p) => ({ href: `/${sector.slug}/${p.slug}`, label: p.name }))} />
+            <LinkCloud
+              title={`${sector.name} near ${place.name}`}
+              links={nearWith.slice(0, 16).map((p) => ({ href: `/${sector.slug}/${p.slug}`, label: p.name, n: nearCounts.get(p.id) }))}
+            />
             <LinkCloud
               title={`More in ${place.name}`}
               links={sectors.filter((s) => s.id !== sector.id && s.n > 0).map((s) => ({ href: `/${s.slug}/${place.slug}`, label: s.name, n: s.n }))}
@@ -378,12 +401,7 @@ async function sectorPage(env: Env, site: Site, sector: Sector, page: number) {
   const cfg = dirConfig(site)
   const { listings, total } = await findListings(env, site.id, { sectorId: sector.id, limit: cfg.per_page, offset: (page - 1) * cfg.per_page })
   if (page > 1 && !listings.length) return null
-  const [withListings, popular, sectors] = await Promise.all([
-    placesWithListings(env, site.id, sector.id),
-    popularPlaces(env, site.id, 60),
-    listSectors(env, site.id),
-  ])
-  const seen = new Set(withListings.map((p) => p.id))
+  const [withListings, sectors] = await Promise.all([placesWithListings(env, site.id, sector.id), listSectors(env, site.id)])
   const intro = sector.intro
     ? sector.intro
     : fillCopy(
@@ -394,7 +412,7 @@ async function sectorPage(env: Env, site: Site, sector: Sector, page: number) {
   const seo: Seo = {
     title: `${sector.name} Near You – UK Directory${page > 1 ? ` – Page ${page}` : ''} | ${site.name}`,
     description:
-      `Find ${sector.name.toLowerCase()} in your town. Browse ${total || ''} local ${sector.name.toLowerCase()} across the UK on ${site.name}.`.replace(
+      `Find ${sector.name.toLowerCase()} in your town. Browse ${total ? countLabel(total) : ''} local ${sector.name.toLowerCase()} across the UK on ${site.name}.`.replace(
         '  ',
         ' ',
       ),
@@ -426,10 +444,6 @@ async function sectorPage(env: Env, site: Site, sector: Sector, page: number) {
               links={withListings.map((p) => ({ href: `/${sector.slug}/${p.slug}`, label: p.name, n: p.n }))}
             />
           ) : null}
-          <LinkCloud
-            title={`${sector.name} by town`}
-            links={popular.filter((p) => !seen.has(p.id)).map((p) => ({ href: `/${sector.slug}/${p.slug}`, label: `${sector.name} in ${p.name}` }))}
-          />
           <p>
             <a href="/locations">See every UK town and city →</a>
           </p>
@@ -465,7 +479,12 @@ async function placePage(env: Env, site: Site, place: Place, page: number) {
     offset: (page - 1) * cfg.per_page,
   })
   if (page > 1 && !listings.length) return null
-  const [sectors, near] = await Promise.all([listSectors(env, site.id, place.id), nearbyPlaces(env, place, 16)])
+  const [sectors, near] = await Promise.all([listSectors(env, site.id, place.id), nearbyPlaces(env, place, 24)])
+  const nearPlaceCounts = await sectorCountsInAll(
+    env,
+    site.id,
+    near.map((p) => p.id),
+  )
   const slots = cfg.premium.filter((p) => p.scope === 'place')
   let free = false
   for (const p of slots) if ((await premiumTaken(env, site.id, p.key, null, place.id)) < p.slots) free = true
@@ -477,14 +496,14 @@ async function placePage(env: Env, site: Site, place: Place, page: number) {
     { place },
   ).replace('{{county_suffix}}', place.county && place.county !== place.name ? `, ${place.county}` : '')
   const groups = new Map<string, (Sector & { n: number })[]>()
-  for (const s of sectors) {
+  for (const s of sectors.filter((x) => x.n > 0)) {
     const g = s.grp || 'Other'
     if (!groups.has(g)) groups.set(g, [])
     groups.get(g)!.push(s)
   }
   const seo: Seo = {
     title: `Businesses in ${place.name}${page > 1 ? ` – Page ${page}` : ''} | Local Directory | ${site.name}`,
-    description: `Find local businesses in ${place.name}${place.county ? `, ${place.county}` : ''}. ${count ? `${count} listed so far.` : ''} Browse by sector and contact them directly.`,
+    description: `Find local businesses in ${place.name}${place.county ? `, ${place.county}` : ''}. ${count ? `${countLabel(count)} listed so far.` : ''} Browse by sector and contact them directly.`,
     path: path + (page > 1 ? `?page=${page}` : ''),
     noindex: count === 0,
     jsonld: [crumbsLd(site, [['Home', '/'], ['Locations', '/locations'], [place.name]])],
@@ -501,7 +520,12 @@ async function placePage(env: Env, site: Site, place: Place, page: number) {
       </section>
       <section class="sec tight">
         <div class="wrap">
-          <h2>Browse by sector</h2>
+          <h2>{groups.size ? 'Browse by sector' : `No businesses listed in ${place.name} yet`}</h2>
+          {!groups.size ? (
+            <p>
+              Search for what you need above, or <a href="/sectors">browse every sector</a>.
+            </p>
+          ) : null}
           <div class="sgroups">
             {[...groups.entries()].map(([g, list]) => (
               <div>
@@ -541,7 +565,10 @@ async function placePage(env: Env, site: Site, place: Place, page: number) {
           </div>
           <aside class="dside">
             <Upsell site={site} place={place} free={free} />
-            <LinkCloud title={`Near ${place.name}`} links={near.map((p) => ({ href: `/locations/${p.slug}`, label: p.name }))} />
+            <LinkCloud
+              title={`Near ${place.name}`}
+              links={near.filter((p) => nearPlaceCounts.get(p.id)).map((p) => ({ href: `/locations/${p.slug}`, label: p.name }))}
+            />
           </aside>
         </div>
       </section>
@@ -794,12 +821,7 @@ async function sectorsIndex(env: Env, site: Site) {
 }
 
 async function locationsIndex(env: Env, site: Site) {
-  const { results } = await env.DB.prepare(
-    `SELECT p.slug, p.name, p.county, p.region, (SELECT COUNT(*) FROM dir_listings l WHERE l.place_id = p.id AND l.status = 'published') n
-     FROM dir_places p WHERE p.site_id = ? ORDER BY p.region, p.name`,
-  )
-    .bind(site.id)
-    .all<{ slug: string; name: string; county: string; region: string; n: number }>()
+  const results = await allPlacesWithCounts(env, site.id)
   const regions = new Map<string, typeof results>()
   for (const p of results) {
     const r = p.region || 'Other'
@@ -911,7 +933,7 @@ export async function renderSearch(env: Env, site: Site, url: URL, base = ''): P
           {listings.length ? (
             <>
               <p class="count">
-                {total} {total === 1 ? 'result' : 'results'}
+                {countLabel(total)} {total === 1 ? 'result' : 'results'}
               </p>
               {listings.map((l) => (
                 <ListingCard site={site} l={l} />
