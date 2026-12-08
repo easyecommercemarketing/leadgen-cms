@@ -240,8 +240,20 @@ export async function findListings(
   if (o.placeId) (where.push('l.place_id = ?'), binds.push(o.placeId))
   if (o.placeIds?.length) (where.push(`l.place_id IN (${o.placeIds.map(() => '?').join(',')})`), binds.push(...o.placeIds))
   if (o.q) {
-    where.push('(l.name LIKE ? OR l.tagline LIKE ? OR l.sector_id IN (SELECT id FROM dir_sectors WHERE site_id = ? AND name LIKE ?))')
-    binds.push(`%${o.q}%`, `%${o.q}%`, siteId, `%${o.q}%`)
+    // Search reads only what an index can reach (see Cloudflare's D1 guidance on LIKE '%term%'):
+    // within a town, any word in the name or summary (only that town's rows are read);
+    // otherwise names starting with the words typed, as an index range.
+    const q = o.q
+      .replace(/[%_\\]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+    if (o.placeId) {
+      where.push('(l.name LIKE ? OR l.tagline LIKE ?)')
+      binds.push(`%${q}%`, `%${q}%`)
+    } else {
+      where.push('l.name >= ? COLLATE NOCASE AND l.name < ? COLLATE NOCASE')
+      binds.push(q, `${q}\uffff`)
+    }
   }
   if (o.exclude?.length) (where.push(`l.id NOT IN (${o.exclude.map(() => '?').join(',')})`), binds.push(...o.exclude))
   const w = where.join(' AND ')

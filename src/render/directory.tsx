@@ -944,6 +944,7 @@ export async function renderSearch(env: Env, site: Site, url: URL, base = ''): P
           ) : title ? (
             <div class="empty">
               <h2>No matches yet</h2>
+              {!place && q ? <p>Searching for part of a business name? Add a town to search every word of the names there.</p> : null}
               <p>
                 Try a broader search, or <a href="/sectors">browse every sector</a>.
               </p>
