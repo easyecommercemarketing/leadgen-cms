@@ -4,6 +4,20 @@ import type { Site } from '../types'
 import { BASE_CSS, themeVars } from './theme'
 import { DIRECTORY_CSS } from './directory-css'
 
+/**
+ * Conversion events for GA4 (only sent when settings.ga4 is set):
+ * - after a server redirect, ?ev=name[,name]&ev_value=&ev_tid=&ev_items=key:price,... fires those events once,
+ *   then is removed from the address bar so a refresh doesn't count twice
+ * - clicks on anything with data-ev (e.g. a business's phone/email/website) send that event with its data-* details
+ * - forms with data-ev send it on submit (search, begin_checkout)
+ */
+const GA_EVENTS_JS = `(function(){try{var u=new URL(location.href),p=u.searchParams,ev=p.get('ev');
+if(ev){var v=parseFloat(p.get('ev_value')||'0')||0,tid=p.get('ev_tid')||'',it=(p.get('ev_items')||'').split(',').filter(Boolean).map(function(x){var a=x.split(':');return{item_id:a[0],item_name:a[0],price:parseFloat(a[1]||'0')||0,quantity:1}});
+ev.split(',').forEach(function(e){var o={};if(e==='purchase')o={transaction_id:tid,value:v,currency:'GBP',items:it};else if(e==='sign_up'||e==='login')o={method:'email_link'};else if(e==='generate_lead')o={form:p.get('ev_form')||''};gtag('event',e,o)});
+['ev','ev_value','ev_tid','ev_items','ev_form'].forEach(function(k){p.delete(k)});var q=p.toString();history.replaceState(null,'',u.pathname+(q?'?'+q:'')+u.hash)}
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[data-ev],button[data-ev]');if(!a)return;var d=a.dataset;gtag('event',d.ev,{contact_method:d.method||'',business_name:d.business||'',sector:d.sector||'',town:d.town||'',transport_type:'beacon'})},true);
+document.addEventListener('submit',function(e){var f=e.target,d=f.dataset||{};if(!d.ev)return;if(d.ev==='search')gtag('event','search',{search_term:(f.q&&f.q.value)||'',town:(f.where&&f.where.value)||''});else gtag('event',d.ev,{value:parseFloat(d.value||'0')||0,currency:'GBP',transport_type:'beacon'})},true)}catch(x){}})()`
+
 export type Seo = {
   title: string
   description?: string
@@ -81,6 +95,7 @@ export function Layout(props: { site: Site; seo: Seo; children: Child; bodyClass
             {raw(
               `<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments)}gtag('js',new Date());gtag('config','${s.ga4}');</script>`,
             )}
+            {raw(`<script>${GA_EVENTS_JS}</script>`)}
           </>
         ) : null}
         {s.head_html ? raw(s.head_html) : null}
@@ -89,9 +104,7 @@ export function Layout(props: { site: Site; seo: Seo; children: Child; bodyClass
         <header class="hdr">
           <div class="wrap">
             <a class="logo" href="/" aria-label={`${site.name} home`}>
-              {t.logo ? (
-                <img src={t.logo} alt={t.logo_text ? '' : site.name} width={t.logo_width || 120} style={`width:${t.logo_width || 120}px`} />
-              ) : null}
+              {t.logo ? <img src={t.logo} alt={t.logo_text ? '' : site.name} width={t.logo_width || 120} style={`width:${t.logo_width || 120}px`} /> : null}
               {!t.logo || t.logo_text ? <span class="logo-text">{site.name}</span> : null}
             </a>
             <input type="checkbox" id="menu" class="menu-toggle" aria-hidden="true" />

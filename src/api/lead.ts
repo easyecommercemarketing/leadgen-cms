@@ -195,7 +195,7 @@ export async function handleLead(req: Request, env: Env, site: Site, ctx: Execut
   sendAlerts(env, site, ctx, id, sends, email)
 
   if (paymentFailed) return back(req, page, { error: 'payment' })
-  return wantsJson(req) ? Response.json({ ok: true, id }) : back(req, success, {})
+  return wantsJson(req) ? Response.json({ ok: true, id }) : back(req, success, { ev: 'generate_lead', ev_form: formKey })
 }
 
 export type Alert = { to: string[]; subject: string; html: string; who: string }

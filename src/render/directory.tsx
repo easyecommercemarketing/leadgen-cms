@@ -92,6 +92,11 @@ async function sectorCountsInAll(env: Env, siteId: number, placeIds: number[]) {
   return new Map(results.map((r) => [r.k, r.n]))
 }
 
+/** data-* attributes that make a click on a business's contact details a GA4 business_contact event. */
+function track(l: Listing, method: 'phone' | 'email' | 'website') {
+  return { 'data-ev': 'business_contact', 'data-method': method, 'data-business': l.name, 'data-sector': l.sector_name || '', 'data-town': l.place_name || '' }
+}
+
 function initials(name: string) {
   return name
     .replace(/[^A-Za-z0-9 ]/g, '')
@@ -133,17 +138,17 @@ export function ListingCard(props: { site: Site; l: Listing & { page_package?: s
         {l.tagline ? <p class="lc-tag">{l.tagline}</p> : null}
         <div class="lc-actions">
           {v.phone ? (
-            <a class="chip" href={`tel:${v.phone.replace(/\s+/g, '')}`} rel="nofollow">
+            <a class="chip" href={`tel:${v.phone.replace(/\s+/g, '')}`} rel="nofollow" {...track(l, 'phone')}>
               ☎ {v.phone}
             </a>
           ) : null}
           {v.email ? (
-            <a class="chip" href={`mailto:${v.email}`} rel="nofollow">
+            <a class="chip" href={`mailto:${v.email}`} rel="nofollow" {...track(l, 'email')}>
               ✉ Email
             </a>
           ) : null}
           {v.website ? (
-            <a class="chip" href={v.website} target="_blank" rel="noopener nofollow">
+            <a class="chip" href={v.website} target="_blank" rel="noopener nofollow" {...track(l, 'website')}>
               ↗ Website
             </a>
           ) : null}
@@ -158,7 +163,7 @@ export function ListingCard(props: { site: Site; l: Listing & { page_package?: s
 
 function SearchBar(props: { site: Site; q?: string; where?: string; big?: boolean; sectors?: Sector[] }) {
   return (
-    <form class={`dsearch${props.big ? ' big' : ''}`} action="/search" method="get" role="search">
+    <form class={`dsearch${props.big ? ' big' : ''}`} action="/search" method="get" role="search" data-ev="search">
       <label>
         <span>What</span>
         <input name="q" value={props.q || ''} placeholder="e.g. plumber, accountant, dentist" list="dir-sectors" autocomplete="off" />
@@ -679,18 +684,24 @@ async function businessPage(env: Env, site: Site, slug: string) {
               <ul class="fb-contact">
                 {v.phone ? (
                   <li>
-                    <span>Phone</span> <a href={`tel:${v.phone.replace(/\s+/g, '')}`}>{v.phone}</a>
+                    <span>Phone</span>{' '}
+                    <a href={`tel:${v.phone.replace(/\s+/g, '')}`} {...track(l, 'phone')}>
+                      {v.phone}
+                    </a>
                   </li>
                 ) : null}
                 {v.email ? (
                   <li>
-                    <span>Email</span> <a href={`mailto:${v.email}`}>{v.email}</a>
+                    <span>Email</span>{' '}
+                    <a href={`mailto:${v.email}`} {...track(l, 'email')}>
+                      {v.email}
+                    </a>
                   </li>
                 ) : null}
                 {v.website ? (
                   <li>
                     <span>Website</span>{' '}
-                    <a href={v.website} target="_blank" rel="noopener nofollow">
+                    <a href={v.website} target="_blank" rel="noopener nofollow" {...track(l, 'website')}>
                       {v.website.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')}
                     </a>
                   </li>
@@ -702,11 +713,11 @@ async function businessPage(env: Env, site: Site, slug: string) {
                 ) : null}
               </ul>
               {v.phone ? (
-                <a class="btn block" href={`tel:${v.phone.replace(/\s+/g, '')}`}>
+                <a class="btn block" href={`tel:${v.phone.replace(/\s+/g, '')}`} {...track(l, 'phone')}>
                   Call {l.name}
                 </a>
               ) : v.website ? (
-                <a class="btn block" href={v.website} target="_blank" rel="noopener nofollow">
+                <a class="btn block" href={v.website} target="_blank" rel="noopener nofollow" {...track(l, 'website')}>
                   Visit website
                 </a>
               ) : null}
@@ -1435,7 +1446,7 @@ function SignupForm(props: { ctx: Ctx; b: Block }) {
               </div>
             </form>
             {raw(
-              `<script>(function(){var f=document.currentScript.previousElementSibling,p=${JSON.stringify(Object.fromEntries(cfg.addons.map((a) => [a.key, a.price])))};function u(){var t=0;f.querySelectorAll('[name=addons]:checked').forEach(function(c){t+=p[c.value]||0;var i=f.querySelector('[name='+c.value+']');if(i)i.required=true});f.querySelectorAll('[name=addons]:not(:checked)').forEach(function(c){var i=f.querySelector('[name='+c.value+']');if(i)i.required=false});var b=f.querySelector('button[type=submit]'),d=f.querySelector('.total');d.hidden=!t;d.querySelector('b').textContent='£'+(t%1?t.toFixed(2):t);b.textContent=t?'Continue to payment':'Add my free listing'}f.addEventListener('change',u);u()})()</script>`,
+              `<script>(function(){var f=document.currentScript.previousElementSibling,p=${JSON.stringify(Object.fromEntries(cfg.addons.map((a) => [a.key, a.price])))};function u(){var t=0;f.querySelectorAll('[name=addons]:checked').forEach(function(c){t+=p[c.value]||0;var i=f.querySelector('[name='+c.value+']');if(i)i.required=true});f.querySelectorAll('[name=addons]:not(:checked)').forEach(function(c){var i=f.querySelector('[name='+c.value+']');if(i)i.required=false});var b=f.querySelector('button[type=submit]'),d=f.querySelector('.total');d.hidden=!t;d.querySelector('b').textContent='£'+(t%1?t.toFixed(2):t);b.textContent=t?'Continue to payment':'Add my free listing';if(t){f.dataset.ev='begin_checkout';f.dataset.value=t}else{delete f.dataset.ev}}f.addEventListener('change',u);u()})()</script>`,
             )}
           </div>
         </div>

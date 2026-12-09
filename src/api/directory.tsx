@@ -109,9 +109,23 @@ async function resolvePlace(env: Env, siteId: number, v: string): Promise<Place 
   )
 }
 
-const str = (f: FormData, k: string, max = 200) => String(f.get(k) ?? '').trim().slice(0, max)
+const str = (f: FormData, k: string, max = 200) =>
+  String(f.get(k) ?? '')
+    .trim()
+    .slice(0, max)
 
-type ListingFields = { name: string; tagline: string; description: string; address: string; postcode: string; website: string; email: string; phone: string; hours: string; logo?: string }
+type ListingFields = {
+  name: string
+  tagline: string
+  description: string
+  address: string
+  postcode: string
+  website: string
+  email: string
+  phone: string
+  hours: string
+  logo?: string
+}
 
 async function readListingForm(r: Req, f: FormData): Promise<{ v?: ListingFields & { sector: Sector; place: Place }; error?: string }> {
   const name = str(f, 'name', 120)
@@ -150,9 +164,21 @@ function addonExtra(site: Site, listing: { id: number; name: string }, key: stri
   return { listing_id: listing.id, kind: a.key, price: a.price, label: `${a.label}: ${listing.name}`, plan: a.key, plan_name: a.label }
 }
 
-function checkoutUrls(r: Req, cancelPath: string) {
+/** Query params that make the page record GA4 conversion events once it loads (see GA_EVENTS_JS in the layout). */
+function ev(names: string[], o: { value?: number; tid?: string; items?: { key: string; price: number }[] } = {}): Record<string, string> {
   return {
-    success: `${r.url.origin}${r.base}${dirConfig(r.site).account_path}/checkout-done?session_id={CHECKOUT_SESSION_ID}`,
+    ev: names.join(','),
+    ...(o.value ? { ev_value: String(o.value) } : {}),
+    ...(o.tid ? { ev_tid: o.tid } : {}),
+    ...(o.items?.length ? { ev_items: o.items.map((i) => `${i.key}:${i.price}`).join(',') } : {}),
+  }
+}
+
+const itemKey = (x: { kind: string; package?: string }) => (x.kind === 'premium' ? `premium-${x.package}` : x.kind)
+
+function checkoutUrls(r: Req, cancelPath: string, signup = false) {
+  return {
+    success: `${r.url.origin}${r.base}${dirConfig(r.site).account_path}/checkout-done?session_id={CHECKOUT_SESSION_ID}${signup ? '&signup=1' : ''}`,
     cancel: `${r.url.origin}${r.base}${cancelPath}`,
   }
 }
@@ -186,7 +212,8 @@ async function signup(r: Req) {
   const back = (error: string) => go(r, cfg.add_path, { error })
   if (str(f, '_hp')) return go(r, `${cfg.account_path}/check-email`)
   if (r.env.TURNSTILE_SECRET && r.site.settings.turnstile_sitekey) {
-    if (!(await verifyTurnstile(r.env, str(f, 'cf-turnstile-response', 4000), r.req.headers.get('cf-connecting-ip')))) return back('The spam check failed. Please try again.')
+    if (!(await verifyTurnstile(r.env, str(f, 'cf-turnstile-response', 4000), r.req.headers.get('cf-connecting-ip'))))
+      return back('The spam check failed. Please try again.')
   }
   const { v, error } = await readListingForm(r, f)
   if (!v) return back(error!)
@@ -203,10 +230,18 @@ async function signup(r: Req) {
   }
   const n = await r.env.DB.prepare('SELECT COUNT(*) n FROM dir_listings WHERE owner_id = ?').bind(owner.id).first<{ n: number }>()
   if ((n?.n || 0) >= 25) return back('You have reached the maximum number of listings for one account. Contact us to add more.')
-  const dupe = await r.env.DB.prepare('SELECT id FROM dir_listings WHERE owner_id = ? AND lower(name) = ? AND place_id = ?').bind(owner.id, v.name.toLowerCase(), v.place.id).first()
-  if (dupe) return loggedIn ? go(r, cfg.account_path, { err: `You've already listed ${v.name} in ${v.place.name}.` }) : back(`${v.name} in ${v.place.name} is already listed on this account. Log in to manage it.`)
+  const dupe = await r.env.DB.prepare('SELECT id FROM dir_listings WHERE owner_id = ? AND lower(name) = ? AND place_id = ?')
+    .bind(owner.id, v.name.toLowerCase(), v.place.id)
+    .first()
+  if (dupe)
+    return loggedIn
+      ? go(r, cfg.account_path, { err: `You've already listed ${v.name} in ${v.place.name}.` })
+      : back(`${v.name} in ${v.place.name} is already listed on this account. Log in to manage it.`)
 
-  const addons = f.getAll('addons').map(String).filter((k) => cfg.addons.some((a) => a.key === k))
+  const addons = f
+    .getAll('addons')
+    .map(String)
+    .filter((k) => cfg.addons.some((a) => a.key === k))
   for (const k of addons) if (!(v as any)[k]) return back(`Please fill in your ${cfg.addons.find((a) => a.key === k)!.label.toLowerCase()}, or untick it.`)
 
   const slug = await freeListingSlug(r.env, r.site.id, slugify(`${v.name} ${v.place.name}`))
@@ -215,7 +250,23 @@ async function signup(r: Req) {
     `INSERT INTO dir_listings (site_id, owner_id, slug, name, sector_id, place_id, tagline, description, address, postcode, website, email, phone, hours, status, source)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'signup') RETURNING id`,
   )
-    .bind(r.site.id, owner.id, slug, v.name, v.sector.id, v.place.id, v.tagline, v.description, v.address, v.postcode, v.website, v.email, v.phone, v.hours, status)
+    .bind(
+      r.site.id,
+      owner.id,
+      slug,
+      v.name,
+      v.sector.id,
+      v.place.id,
+      v.tagline,
+      v.description,
+      v.address,
+      v.postcode,
+      v.website,
+      v.email,
+      v.phone,
+      v.hours,
+      status,
+    )
     .first<{ id: number }>()
   const listing = { id: row!.id, name: v.name }
   if (status === 'published') await bumpCache(r.env, r.site.id)
@@ -231,20 +282,44 @@ async function signup(r: Req) {
   // paid add-ons: straight to Stripe
   if (addons.length && billingOn(r.env)) {
     try {
-      const res = await buyExtras(r.env, r.site, owner, addons.map((k) => addonExtra(r.site, listing, k)!), checkoutUrls(r, `${cfg.account_path}/check-email?cancelled=1&e=${encodeURIComponent(owner.email)}`))
+      const extras = addons.map((k) => addonExtra(r.site, listing, k)!)
+      const res = await buyExtras(
+        r.env,
+        r.site,
+        owner,
+        extras,
+        checkoutUrls(r, `${cfg.account_path}/check-email?cancelled=1&ev=sign_up&e=${encodeURIComponent(owner.email)}`, true),
+      )
       if (res.url) {
         // they'll be logged in when they come back from Stripe; still send the link in case they don't
-        if (!loggedIn) r.ctx.waitUntil(sendLoginLink(r, owner, '', `Thanks for adding <b>${esc(v.name)}</b> to ${esc(r.site.name)}. Use this link to log in and manage your listing.`))
+        if (!loggedIn)
+          r.ctx.waitUntil(
+            sendLoginLink(r, owner, '', `Thanks for adding <b>${esc(v.name)}</b> to ${esc(r.site.name)}. Use this link to log in and manage your listing.`),
+          )
         return new Response(null, { status: 303, headers: { location: res.url } })
       }
-      return go(r, cfg.account_path, { msg: `${v.name} has been added with your extras.` })
+      return go(r, cfg.account_path, {
+        msg: `${v.name} has been added with your extras.`,
+        ...ev(['sign_up', 'purchase'], {
+          value: extras.reduce((t, x) => t + x.price, 0),
+          tid: `add-${listing.id}-${Date.now()}`,
+          items: extras.map((x) => ({ key: itemKey(x), price: x.price })),
+        }),
+      })
     } catch (e) {
       console.error(`directory signup: checkout failed for listing ${listing.id}: ${e}`)
-      if (loggedIn) return go(r, cfg.account_path, { err: 'Your listing was saved, but the payment page would not open. Please try switching the extras on again from your listing.' })
+      if (loggedIn)
+        return go(r, cfg.account_path, {
+          err: 'Your listing was saved, but the payment page would not open. Please try switching the extras on again from your listing.',
+        })
     }
   }
 
-  if (loggedIn) return go(r, cfg.account_path, { msg: cfg.moderate ? `Thanks! ${v.name} will appear once we've checked it (usually within a day).` : `${v.name} is now live.` })
+  if (loggedIn)
+    return go(r, cfg.account_path, {
+      msg: cfg.moderate ? `Thanks! ${v.name} will appear once we've checked it (usually within a day).` : `${v.name} is now live.`,
+      ...ev(['sign_up']),
+    })
   const shown = await sendLoginLink(
     r,
     owner,
@@ -253,7 +328,12 @@ async function signup(r: Req) {
       addons.length ? ' and switch on your contact details' : ''
     }.`,
   )
-  return go(r, `${cfg.account_path}/check-email`, { e: owner.email, ...(shown ? { dev_link: shown } : {}), ...(addons.length && !billingOn(r.env) ? { unpaid: '1' } : {}) })
+  return go(r, `${cfg.account_path}/check-email`, {
+    e: owner.email,
+    ...(shown ? { dev_link: shown } : {}),
+    ...(addons.length && !billingOn(r.env) ? { unpaid: '1' } : {}),
+    ...ev(['sign_up']),
+  })
 }
 
 // ---------------------------------------------------------------- pages
@@ -371,7 +451,10 @@ async function dashboard(r: Req, owner: Owner) {
                   </td>
                   <td class="small">
                     {[
-                      ...(l.addons || '').split(',').filter(Boolean).map((k) => cfg.addons.find((a) => a.key === k)?.label || k),
+                      ...(l.addons || '')
+                        .split(',')
+                        .filter(Boolean)
+                        .map((k) => cfg.addons.find((a) => a.key === k)?.label || k),
                       ...(l.n_premium ? [`${l.n_premium} featured ${l.n_premium === 1 ? 'spot' : 'spots'}`] : []),
                     ].join(', ') || <span class="muted">Free listing</span>}
                   </td>
@@ -398,8 +481,8 @@ async function dashboard(r: Req, owner: Owner) {
         <div class="panel" style="background:var(--c-cream)">
           <h2>Get to the top of your town's page</h2>
           <p>
-            Featured spots put your business above every free listing on the page you choose, from {money(Math.min(...cfg.premium.map((p) => p.price)))} a month.{' '}
-            <a href={`${cfg.account_path}/premium`}>Choose a page →</a>
+            Featured spots put your business above every free listing on the page you choose, from {money(Math.min(...cfg.premium.map((p) => p.price)))} a
+            month. <a href={`${cfg.account_path}/premium`}>Choose a page →</a>
           </p>
         </div>
       ) : null}
@@ -427,7 +510,12 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
     <div class={o.full ? 'full' : undefined}>
       <label for={`e-${name}`}>
         {label}
-        {o.help ? <span class="muted" style="font-weight:400"> · {o.help}</span> : null}
+        {o.help ? (
+          <span class="muted" style="font-weight:400">
+            {' '}
+            · {o.help}
+          </span>
+        ) : null}
       </label>
       {o.type === 'textarea' ? (
         <textarea id={`e-${name}`} name={name} maxlength={o.max}>
@@ -448,7 +536,11 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
       <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap">
         <h1 style="margin:0">{l.name}</h1>
         {statusPill(l.status)}
-        {l.verified ? <span class="pill ok">✓ Verified</span> : l.status === 'published' ? <a href={`${cfg.account_path}/claim/${l.slug}`}>Get the Verified badge</a> : null}
+        {l.verified ? (
+          <span class="pill ok">✓ Verified</span>
+        ) : l.status === 'published' ? (
+          <a href={`${cfg.account_path}/claim/${l.slug}`}>Get the Verified badge</a>
+        ) : null}
         {l.status === 'published' ? <a href={listingPath(l)}>View live listing ↗</a> : null}
       </div>
       {l.status === 'rejected' && l.admin_note ? <div class="flash err">{l.admin_note}</div> : null}
@@ -478,8 +570,12 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
             {field('address', 'Street address', l.address, { max: 160 })}
             {field('postcode', 'Postcode', l.postcode, { max: 10 })}
             {field('hours', 'Opening hours', l.hours, { type: 'textarea', full: true, max: 600, help: 'one line per day or range' })}
-            <h3 class="full" style="margin-top:6px">Contact details</h3>
-            <p class="full small muted" style="margin:0">Saved now, shown on your listing while the matching extra below is switched on.</p>
+            <h3 class="full" style="margin-top:6px">
+              Contact details
+            </h3>
+            <p class="full small muted" style="margin:0">
+              Saved now, shown on your listing while the matching extra below is switched on.
+            </p>
             {field('phone', 'Phone number', l.phone, { type: 'tel', max: 30 })}
             {field('email', 'Email address', l.email, { type: 'email', max: 200 })}
             {field('website', 'Website', l.website, { type: 'url', full: true, max: 200 })}
@@ -502,7 +598,11 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
                         <b>{a.label}</b>
                         <div class="small muted">
                           {row
-                            ? (row.ending ? `Ends ${row.current_period_end?.slice(0, 10) || 'soon'}` : row.source === 'manual' ? 'On (complimentary)' : `On · ${money(row.price)}/month`) +
+                            ? (row.ending
+                                ? `Ends ${row.current_period_end?.slice(0, 10) || 'soon'}`
+                                : row.source === 'manual'
+                                  ? 'On (complimentary)'
+                                  : `On · ${money(row.price)}/month`) +
                               (inc && !row.ending && row.source !== 'manual' ? '. Your featured spot already includes this, so you can turn it off.' : '')
                             : inc
                               ? 'Included in your featured spot'
@@ -513,7 +613,12 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
                         {inc && !row ? (
                           <span class="pill ok">On</span>
                         ) : row && !row.ending ? (
-                          <form method="post" action={`${cfg.account_path}/listing/${l.id}/addon`} class="inline" data-confirm={`Turn off ${a.label.toLowerCase()}?`}>
+                          <form
+                            method="post"
+                            action={`${cfg.account_path}/listing/${l.id}/addon`}
+                            class="inline"
+                            data-confirm={`Turn off ${a.label.toLowerCase()}?`}
+                          >
                             <input type="hidden" name="key" value={a.key} />
                             <input type="hidden" name="action" value="off" />
                             <button class="linkbtn">Turn off</button>
@@ -521,7 +626,13 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
                         ) : row ? (
                           <span class="pill wait">Ending</span>
                         ) : (
-                          <form method="post" action={`${cfg.account_path}/listing/${l.id}/addon`} class="inline">
+                          <form
+                            method="post"
+                            action={`${cfg.account_path}/listing/${l.id}/addon`}
+                            class="inline"
+                            data-ev="begin_checkout"
+                            data-value={String(a.price)}
+                          >
                             <input type="hidden" name="key" value={a.key} />
                             <input type="hidden" name="action" value="on" />
                             <button class="btn" style="padding:7px 14px;font-size:.88rem">
@@ -549,7 +660,11 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
                         {x.sector_name ? `${x.sector_name} in ${x.place_name}` : `Businesses in ${x.place_name}`}
                       </a>
                       <div class="small muted">
-                        {x.ending ? `Ends ${x.current_period_end?.slice(0, 10) || 'soon'}` : x.source === 'manual' ? 'Complimentary' : `${money(x.price)}/month · `}
+                        {x.ending
+                          ? `Ends ${x.current_period_end?.slice(0, 10) || 'soon'}`
+                          : x.source === 'manual'
+                            ? 'Complimentary'
+                            : `${money(x.price)}/month · `}
                         {!x.ending ? (
                           <form method="post" action={`${cfg.account_path}/extra/${x.id}/cancel`} class="inline" data-confirm="Cancel this featured spot?">
                             <button class="linkbtn">cancel</button>
@@ -569,9 +684,13 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
           ) : null}
         </aside>
       </div>
-      {raw(`<script>document.querySelectorAll('form[data-confirm]').forEach(function(f){f.addEventListener('submit',function(e){if(!confirm(f.dataset.confirm))e.preventDefault()})})</script>`)}
+      {raw(
+        `<script>document.querySelectorAll('form[data-confirm]').forEach(function(f){f.addEventListener('submit',function(e){if(!confirm(f.dataset.confirm))e.preventDefault()})})</script>`,
+      )}
       {/* town suggestions */}
-      {raw(`<script>(function(){var t,i=document.getElementById('e-place');if(!i)return;var d=document.createElement('datalist');d.id='pl-e';document.body.appendChild(d);i.setAttribute('list','pl-e');i.addEventListener('input',function(){clearTimeout(t);var v=i.value.trim();if(v.length<2)return;t=setTimeout(function(){fetch((window.DIR_BASE||'')+'/api/directory/places?q='+encodeURIComponent(v)).then(function(r){return r.json()}).then(function(a){d.innerHTML='';a.forEach(function(p){var o=document.createElement('option');o.value=p.name;o.label=p.county||'';d.appendChild(o)})})},180)})})()</script>`)}
+      {raw(
+        `<script>(function(){var t,i=document.getElementById('e-place');if(!i)return;var d=document.createElement('datalist');d.id='pl-e';document.body.appendChild(d);i.setAttribute('list','pl-e');i.addEventListener('input',function(){clearTimeout(t);var v=i.value.trim();if(v.length<2)return;t=setTimeout(function(){fetch((window.DIR_BASE||'')+'/api/directory/places?q='+encodeURIComponent(v)).then(function(r){return r.json()}).then(function(a){d.innerHTML='';a.forEach(function(p){var o=document.createElement('option');o.value=p.name;o.label=p.county||'';d.appendChild(o)})})},180)})})()</script>`,
+      )}
     </>,
   )
 }
@@ -596,7 +715,8 @@ async function premiumPage(r: Req, owner: Owner) {
   // availability for the chosen page
   const avail: Record<string, number> = {}
   if (place)
-    for (const p of cfg.premium) avail[p.key] = p.slots - (await premiumTaken(r.env, r.site.id, p.key, p.scope === 'sector_place' ? sector?.id ?? null : null, place.id, l.id))
+    for (const p of cfg.premium)
+      avail[p.key] = p.slots - (await premiumTaken(r.env, r.site.id, p.key, p.scope === 'sector_place' ? (sector?.id ?? null) : null, place.id, l.id))
 
   return page(
     r,
@@ -606,7 +726,9 @@ async function premiumPage(r: Req, owner: Owner) {
         <a href={cfg.account_path}>← Your listings</a>
       </p>
       <h1>Get featured</h1>
-      <p class="lead">Featured businesses appear above every free listing on the page they choose, with a highlighted card and all their contact details showing.</p>
+      <p class="lead">
+        Featured businesses appear above every free listing on the page they choose, with a highlighted card and all their contact details showing.
+      </p>
       <Flash url={r.url} />
       <div class="plans" style="margin:22px 0">
         {cfg.premium.map((p) => (
@@ -617,7 +739,11 @@ async function premiumPage(r: Req, owner: Owner) {
               <small> /month</small>
             </div>
             <ul>
-              <li>{p.scope === 'sector_place' ? 'On your sector page for one town, e.g. “Plumbers in Leeds”' : 'On a town’s all-businesses page, e.g. “Businesses in Leeds”'}</li>
+              <li>
+                {p.scope === 'sector_place'
+                  ? 'On your sector page for one town, e.g. “Plumbers in Leeds”'
+                  : 'On a town’s all-businesses page, e.g. “Businesses in Leeds”'}
+              </li>
               {(p.perks || []).map((x) => (
                 <li>{x}</li>
               ))}
@@ -625,7 +751,9 @@ async function premiumPage(r: Req, owner: Owner) {
             </ul>
             {place ? (
               avail[p.key] > 0 ? (
-                <span class="pill ok">{avail[p.key]} left on {p.scope === 'sector_place' && sector ? `${sector.name} in ${place.name}` : place.name}</span>
+                <span class="pill ok">
+                  {avail[p.key]} left on {p.scope === 'sector_place' && sector ? `${sector.name} in ${place.name}` : place.name}
+                </span>
               ) : (
                 <span class="pill no">Taken on this page</span>
               )
@@ -635,7 +763,7 @@ async function premiumPage(r: Req, owner: Owner) {
       </div>
       <div class="panel" style="max-width:720px">
         <h2>Choose your page</h2>
-        <form class="form" method="post" action={`${cfg.account_path}/premium`}>
+        <form class="form" method="post" action={`${cfg.account_path}/premium`} data-ev="begin_checkout">
           <div class="full">
             <label for="p-listing">Your business</label>
             <select id="p-listing" name="listing">
@@ -675,7 +803,9 @@ async function premiumPage(r: Req, owner: Owner) {
           </div>
         </form>
       </div>
-      {raw(`<script>(function(){var t,i=document.getElementById('p-place');var d=document.createElement('datalist');d.id='pl-p';document.body.appendChild(d);i.setAttribute('list','pl-p');i.addEventListener('input',function(){clearTimeout(t);var v=i.value.trim();if(v.length<2)return;t=setTimeout(function(){fetch((window.DIR_BASE||'')+'/api/directory/places?q='+encodeURIComponent(v)).then(function(r){return r.json()}).then(function(a){d.innerHTML='';a.forEach(function(p){var o=document.createElement('option');o.value=p.name;o.label=p.county||'';d.appendChild(o)})})},180)})})()</script>`)}
+      {raw(
+        `<script>(function(){var t,i=document.getElementById('p-place');var d=document.createElement('datalist');d.id='pl-p';document.body.appendChild(d);i.setAttribute('list','pl-p');i.addEventListener('input',function(){clearTimeout(t);var v=i.value.trim();if(v.length<2)return;t=setTimeout(function(){fetch((window.DIR_BASE||'')+'/api/directory/places?q='+encodeURIComponent(v)).then(function(r){return r.json()}).then(function(a){d.innerHTML='';a.forEach(function(p){var o=document.createElement('option');o.value=p.name;o.label=p.county||'';d.appendChild(o)})})},180)})})()</script>`,
+      )}
     </>,
   )
 }
@@ -700,10 +830,15 @@ async function buyPremium(r: Req, owner: Owner) {
     .first()
   if (already) return back(`${l.name} already has this spot.`)
   const taken = await premiumTaken(r.env, r.site.id, pkg.key, sector?.id ?? null, place.id, l.id)
-  if (taken >= pkg.slots) return back(`Sorry, ${pkg.label} on ${sector ? `${sector.name} in ${place.name}` : place.name} is taken. Try a nearby town or another package.`)
+  if (taken >= pkg.slots)
+    return back(`Sorry, ${pkg.label} on ${sector ? `${sector.name} in ${place.name}` : place.name} is taken. Try a nearby town or another package.`)
   const where = sector ? `${sector.name} in ${place.name}` : `Businesses in ${place.name}`
   if (!billingOn(r.env)) {
-    await notifyAdmin(r, `Featured spot request: ${l.name}`, `<p>${esc(owner.name)} &lt;${esc(owner.email)}&gt; asked for <b>${esc(pkg.label)}</b> on <b>${esc(where)}</b> for ${esc(l.name)}.</p>`)
+    await notifyAdmin(
+      r,
+      `Featured spot request: ${l.name}`,
+      `<p>${esc(owner.name)} &lt;${esc(owner.email)}&gt; asked for <b>${esc(pkg.label)}</b> on <b>${esc(where)}</b> for ${esc(l.name)}.</p>`,
+    )
     return go(r, `${cfg.account_path}/listing/${l.id}`, { msg: 'Thanks, we’ve received your request and will be in touch.' })
   }
   try {
@@ -711,12 +846,31 @@ async function buyPremium(r: Req, owner: Owner) {
       r.env,
       r.site,
       owner,
-      [{ listing_id: l.id, kind: 'premium', package: pkg.key, sector_id: sector?.id ?? null, place_id: place.id, price: pkg.price, label: `${pkg.label}: ${where}`, plan: `premium:${pkg.key}`, plan_name: pkg.label }],
+      [
+        {
+          listing_id: l.id,
+          kind: 'premium',
+          package: pkg.key,
+          sector_id: sector?.id ?? null,
+          place_id: place.id,
+          price: pkg.price,
+          label: `${pkg.label}: ${where}`,
+          plan: `premium:${pkg.key}`,
+          plan_name: pkg.label,
+        },
+      ],
       checkoutUrls(r, `${cfg.account_path}/listing/${l.id}`),
     )
     if (res.url) return new Response(null, { status: 303, headers: { location: res.url } })
-    await notifyAdmin(r, `New featured spot: ${l.name} on ${where}`, `<p>${esc(l.name)} took <b>${esc(pkg.label)}</b> on ${esc(where)} (${money(pkg.price)}/month).</p>`)
-    return go(r, `${cfg.account_path}/listing/${l.id}`, { msg: `Done: ${l.name} is now featured on ${where}. It's been added to your monthly bill.` })
+    await notifyAdmin(
+      r,
+      `New featured spot: ${l.name} on ${where}`,
+      `<p>${esc(l.name)} took <b>${esc(pkg.label)}</b> on ${esc(where)} (${money(pkg.price)}/month).</p>`,
+    )
+    return go(r, `${cfg.account_path}/listing/${l.id}`, {
+      msg: `Done: ${l.name} is now featured on ${where}. It's been added to your monthly bill.`,
+      ...ev(['purchase'], { value: pkg.price, tid: `prem-${l.id}-${Date.now()}`, items: [{ key: `premium-${pkg.key}`, price: pkg.price }] }),
+    })
   } catch (e) {
     console.error(`premium purchase failed: ${e}`)
     return back('The payment page would not open. Please try again in a minute.')
@@ -742,8 +896,20 @@ async function claimPage(r: Req, owner: Owner, slug: string) {
   if (!l) return go(r, A, { err: 'That listing could not be found.' })
   const mine = l.owner_id === owner.id
   if (l.verified && mine) return go(r, `${A}/listing/${l.id}`, { msg: 'This listing is already verified.' })
-  if (l.verified) return page(r, 'Already verified', <div class="panel" style="max-width:560px;margin:0 auto"><h1 style="font-size:1.6rem">{l.name} is already verified</h1><p>Another account has already claimed and verified this listing. If you think that's wrong, <a href="/contact">contact us</a> and we'll look into it.</p></div>)
-  const pending = await r.env.DB.prepare(`SELECT created_at FROM dir_claims WHERE listing_id = ? AND owner_id = ? AND status = 'pending'`).bind(l.id, owner.id).first<{ created_at: string }>()
+  if (l.verified)
+    return page(
+      r,
+      'Already verified',
+      <div class="panel" style="max-width:560px;margin:0 auto">
+        <h1 style="font-size:1.6rem">{l.name} is already verified</h1>
+        <p>
+          Another account has already claimed and verified this listing. If you think that's wrong, <a href="/contact">contact us</a> and we'll look into it.
+        </p>
+      </div>,
+    )
+  const pending = await r.env.DB.prepare(`SELECT created_at FROM dir_claims WHERE listing_id = ? AND owner_id = ? AND status = 'pending'`)
+    .bind(l.id, owner.id)
+    .first<{ created_at: string }>()
   if (pending)
     return page(
       r,
@@ -751,7 +917,9 @@ async function claimPage(r: Req, owner: Owner, slug: string) {
       <div class="panel" style="max-width:560px;margin:0 auto;text-align:center">
         <div style="font-size:2.4rem">⏳</div>
         <h1 style="font-size:1.6rem">We're checking your claim</h1>
-        <p>You asked to claim <b>{l.name}</b> on {pending.created_at.slice(0, 10)}. We'll email you as soon as it's approved, usually within one working day.</p>
+        <p>
+          You asked to claim <b>{l.name}</b> on {pending.created_at.slice(0, 10)}. We'll email you as soon as it's approved, usually within one working day.
+        </p>
         <a href={A}>Back to your account</a>
       </div>,
     )
@@ -793,7 +961,12 @@ async function claimPage(r: Req, owner: Owner, slug: string) {
           </div>
           <div class="full">
             <label for="c-msg">Anything that helps us confirm it's yours (optional)</label>
-            <textarea id="c-msg" name="message" maxlength={1000} placeholder="e.g. your company number, or a link to your website or Google Business Profile"></textarea>
+            <textarea
+              id="c-msg"
+              name="message"
+              maxlength={1000}
+              placeholder="e.g. your company number, or a link to your website or Google Business Profile"
+            ></textarea>
           </div>
           <label class="chk full">
             <input type="checkbox" name="confirm" value="yes" required />
@@ -821,10 +994,10 @@ async function submitClaim(r: Req, owner: Owner, slug: string) {
   if (!name || !role || !f.get('confirm')) return go(r, `${A}/claim/${slug}`, { err: 'Please fill in your name and role, and tick the box.' })
   if (!phone) return go(r, `${A}/claim/${slug}`, { err: 'Please give a phone number we can call to check the claim.' })
   const dupe = await r.env.DB.prepare(`SELECT 1 FROM dir_claims WHERE listing_id = ? AND owner_id = ? AND status = 'pending'`).bind(l.id, owner.id).first()
-  if (!dupe)
-    await r.env.DB.prepare(`INSERT INTO dir_claims (site_id, listing_id, owner_id, name, role, phone, message) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-      .bind(r.site.id, l.id, owner.id, name, role, phone, str(f, 'message', 1000))
-      .run()
+  if (dupe) return go(r, `${A}/claim/${slug}`)
+  await r.env.DB.prepare(`INSERT INTO dir_claims (site_id, listing_id, owner_id, name, role, phone, message) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .bind(r.site.id, l.id, owner.id, name, role, phone, str(f, 'message', 1000))
+    .run()
   if (!owner.name) await r.env.DB.prepare('UPDATE dir_owners SET name = ? WHERE id = ?').bind(name, owner.id).run()
   await notifyAdmin(
     r,
@@ -833,7 +1006,7 @@ async function submitClaim(r: Req, owner: Owner, slug: string) {
       str(f, 'message', 1000) ? `<p>${esc(str(f, 'message', 1000))}</p>` : ''
     }${l.owner_id && l.owner_id !== owner.id ? '<p><b>Note:</b> this listing already belongs to another account.</p>' : ''}<p>Approve or reject it in the CMS under Directory → Claims.</p>`,
   )
-  return go(r, `${A}/claim/${slug}`)
+  return go(r, `${A}/claim/${slug}`, ev(['claim_listing']))
 }
 
 // ---------------------------------------------------------------- router
@@ -869,20 +1042,38 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
     const owner = await ownerByEmail(env, site.id, email)
     let shown = ''
     if (owner) {
-      const recent = await env.DB.prepare(`SELECT COUNT(*) n FROM dir_login_tokens WHERE owner_id = ? AND expires_at > datetime('now', '+30 minutes')`).bind(owner.id).first<{ n: number }>()
+      const recent = await env.DB.prepare(`SELECT COUNT(*) n FROM dir_login_tokens WHERE owner_id = ? AND expires_at > datetime('now', '+30 minutes')`)
+        .bind(owner.id)
+        .first<{ n: number }>()
       if ((recent?.n || 0) < 5) shown = await sendLoginLink(r, owner, next, `Here's your link to log in to ${esc(site.name)}.`)
     }
     return go(r, `${A}/check-email`, { e: email, ...(shown ? { dev_link: shown } : {}) })
   }
   if (sub === '/login') {
     const hit = await consumeLoginToken(env, site.id, url.searchParams.get('token') || '')
-    if (!hit) return page(r, 'Link expired', <><LoginForm r={r} /><p class="center muted">That login link has expired or has already been used. Request a new one above.</p></>, 400)
+    if (!hit)
+      return page(
+        r,
+        'Link expired',
+        <>
+          <LoginForm r={r} />
+          <p class="center muted">That login link has expired or has already been used. Request a new one above.</p>
+        </>,
+        400,
+      )
     if (!cfg.moderate) {
-      await env.DB.prepare(`UPDATE dir_listings SET status = 'published', updated_at = datetime('now') WHERE owner_id = ? AND status = 'pending'`).bind(hit.owner.id).run()
+      await env.DB.prepare(`UPDATE dir_listings SET status = 'published', updated_at = datetime('now') WHERE owner_id = ? AND status = 'pending'`)
+        .bind(hit.owner.id)
+        .run()
       await bumpCache(env, site.id)
     }
     const sid = await startSession(env, hit.owner.id)
-    return go(r, hit.next || A, hit.next ? {} : { msg: 'You’re logged in.' }, { 'set-cookie': sessionCookie(sid, base || '/', url.protocol === 'https:') })
+    return go(
+      r,
+      hit.next || A,
+      { ...(hit.next ? {} : { msg: 'You’re logged in.' }), ...ev(['login']) },
+      { 'set-cookie': sessionCookie(sid, base || '/', url.protocol === 'https:') },
+    )
   }
   if (sub === '/check-email') {
     const e = url.searchParams.get('e') || ''
@@ -893,12 +1084,14 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
       <div class="panel" style="max-width:560px;margin:0 auto;text-align:center">
         <div style="font-size:2.6rem">✉️</div>
         <h1 style="font-size:1.7rem">Check your email</h1>
-        {url.searchParams.get('cancelled') ? <p>Your listing is saved. Payment wasn't completed, so your contact details aren't showing yet. You can switch them on any time from your account.</p> : null}
+        {url.searchParams.get('cancelled') ? (
+          <p>Your listing is saved. Payment wasn't completed, so your contact details aren't showing yet. You can switch them on any time from your account.</p>
+        ) : null}
         {url.searchParams.get('unpaid') ? <p>Your listing is saved. We'll be in touch about switching on your contact details.</p> : null}
-        <p>
-          If {e ? <b>{e}</b> : 'that address'} has an account with us, we've sent it a link to log in. The link works once and expires in an hour.
+        <p>If {e ? <b>{e}</b> : 'that address'} has an account with us, we've sent it a link to log in. The link works once and expires in an hour.</p>
+        <p class="small muted">
+          Nothing there? Check your spam folder, or <a href={A}>try again</a>.
         </p>
-        <p class="small muted">Nothing there? Check your spam folder, or <a href={A}>try again</a>.</p>
         {dev && env.DEV_SHOW_LOGIN_LINKS === 'true' ? (
           <p class="small">
             Local dev (email not sent): <a href={dev.replace(url.origin, url.origin + '')}>log in</a>
@@ -914,6 +1107,15 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
       const s = /^cs_[A-Za-z0-9_]+$/.test(sid) ? await getCheckoutSession(env, sid) : null
       if (s && Number(s.metadata?.dir_site) === site.id && s.status === 'complete') {
         if (s.subscription) await syncSubscription(env, typeof s.subscription === 'string' ? s.subscription : s.subscription.id, s.id)
+        // GA4: the purchase (and the signup, when this checkout came straight from adding a listing)
+        const { results: bought } = await env.DB.prepare('SELECT kind, package, price FROM dir_subscriptions WHERE checkout_session_id = ?')
+          .bind(s.id)
+          .all<{ kind: string; package: string; price: number }>()
+        const conv = ev(url.searchParams.get('signup') ? ['sign_up', 'purchase'] : ['purchase'], {
+          value: typeof s.amount_total === 'number' ? s.amount_total / 100 : bought.reduce((t, b) => t + b.price, 0),
+          tid: s.id,
+          items: bought.map((b) => ({ key: itemKey(b), price: b.price })),
+        })
         const ownerId = Number(s.metadata?.dir_owner)
         const owner = ownerId ? await env.DB.prepare('SELECT * FROM dir_owners WHERE id = ? AND site_id = ?').bind(ownerId, site.id).first<Owner>() : null
         const current = await currentOwner(env, site, req)
@@ -922,10 +1124,15 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
           // only auto-login for a fresh checkout
           if (current || Date.now() - created < 6 * 3600_000) {
             const sessionId = current ? '' : await startSession(env, owner.id)
-            return go(r, A, { msg: 'Payment received, thank you! Your extras are now switched on.' }, sessionId ? { 'set-cookie': sessionCookie(sessionId, base || '/', url.protocol === 'https:') } : {})
+            return go(
+              r,
+              A,
+              { msg: 'Payment received, thank you! Your extras are now switched on.', ...conv },
+              sessionId ? { 'set-cookie': sessionCookie(sessionId, base || '/', url.protocol === 'https:') } : {},
+            )
           }
         }
-        return go(r, A, { msg: 'Payment received, thank you! Log in to manage your listing.' })
+        return go(r, A, { msg: 'Payment received, thank you! Log in to manage your listing.', ...conv })
       }
     } catch (e) {
       console.error(`checkout-done: ${e}`)
@@ -936,7 +1143,9 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
   // ---- claiming a listing: new people confirm their email first, then fill in the claim
   const cm = sub.match(/^\/claim\/([a-z0-9-]+)$/)
   if (cm && !(await currentOwner(env, site, req))) {
-    const l = await env.DB.prepare(`SELECT id, name, slug FROM dir_listings WHERE site_id = ? AND slug = ? AND status = 'published'`).bind(site.id, cm[1]).first<{ id: number; name: string; slug: string }>()
+    const l = await env.DB.prepare(`SELECT id, name, slug FROM dir_listings WHERE site_id = ? AND slug = ? AND status = 'published'`)
+      .bind(site.id, cm[1])
+      .first<{ id: number; name: string; slug: string }>()
     if (!l) return go(r, A, { err: 'That listing could not be found.' })
     if (isPost) {
       const f = await req.formData()
@@ -945,9 +1154,17 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
       if (str(f, '_hp')) return go(r, `${A}/check-email`)
       if (!email || !name) return go(r, `${A}/claim/${l.slug}`, { err: 'Please enter your name and email address.' })
       const o = await findOrCreateOwner(env, site.id, email, name)
-      const recent = await env.DB.prepare(`SELECT COUNT(*) n FROM dir_login_tokens WHERE owner_id = ? AND expires_at > datetime('now', '+30 minutes')`).bind(o.id).first<{ n: number }>()
+      const recent = await env.DB.prepare(`SELECT COUNT(*) n FROM dir_login_tokens WHERE owner_id = ? AND expires_at > datetime('now', '+30 minutes')`)
+        .bind(o.id)
+        .first<{ n: number }>()
       let shown = ''
-      if ((recent?.n || 0) < 5) shown = await sendLoginLink(r, o, `${A}/claim/${l.slug}`, `To claim <b>${esc(l.name)}</b> on ${esc(site.name)}, confirm your email with the button below. You'll then be asked a couple of quick questions so we can check it's your business.`)
+      if ((recent?.n || 0) < 5)
+        shown = await sendLoginLink(
+          r,
+          o,
+          `${A}/claim/${l.slug}`,
+          `To claim <b>${esc(l.name)}</b> on ${esc(site.name)}, confirm your email with the button below. You'll then be asked a couple of quick questions so we can check it's your business.`,
+        )
       return go(r, `${A}/check-email`, { e: email, ...(shown ? { dev_link: shown } : {}) })
     }
     return page(
@@ -956,7 +1173,9 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
       <div class="panel" style="max-width:560px;margin:0 auto">
         <Flash url={url} />
         <h1 style="font-size:1.7rem">Claim {l.name}</h1>
-        <p class="muted">Claiming is free. Once it's approved you can update the listing, switch on your phone, email and website, and it gets a Verified badge.</p>
+        <p class="muted">
+          Claiming is free. Once it's approved you can update the listing, switch on your phone, email and website, and it gets a Verified badge.
+        </p>
         <p>
           <b>Step 1:</b> confirm your email. We'll send you a link that brings you back here.
         </p>
@@ -976,7 +1195,9 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
             <button class="btn lg block">Email me a link</button>
           </div>
         </form>
-        <p class="small muted" style="margin-top:14px">Tip: use an email address at your business's own domain if you have one. It makes your claim quicker to approve.</p>
+        <p class="small muted" style="margin-top:14px">
+          Tip: use an email address at your business's own domain if you have one. It makes your claim quicker to approve.
+        </p>
       </div>,
     )
   }
@@ -984,7 +1205,14 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
   const owner = await currentOwner(env, site, req)
   if (!owner) {
     if (isPost) return go(r, A)
-    return page(r, 'Log in', <><Flash url={url} /><LoginForm r={r} next={sub !== '/' ? A + sub + url.search : ''} /></>)
+    return page(
+      r,
+      'Log in',
+      <>
+        <Flash url={url} />
+        <LoginForm r={r} next={sub !== '/' ? A + sub + url.search : ''} />
+      </>,
+    )
   }
 
   // ---- logged in
@@ -1044,7 +1272,8 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
         }
       }
       if (action === 'on' && !row) {
-        if (!(l as any)[key]) return go(r, `${A}/listing/${l.id}`, { err: `Add your ${addon.label.toLowerCase()} in the form first and save, then switch it on.` })
+        if (!(l as any)[key])
+          return go(r, `${A}/listing/${l.id}`, { err: `Add your ${addon.label.toLowerCase()} in the form first and save, then switch it on.` })
         if (!billingOn(env)) {
           await notifyAdmin(r, `Add-on request: ${l.name}`, `<p>${esc(owner.email)} wants <b>${esc(addon.label)}</b> on ${esc(l.name)}.</p>`)
           return go(r, `${A}/listing/${l.id}`, { msg: 'Thanks, we’ll be in touch to switch that on.' })
@@ -1052,7 +1281,10 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
         try {
           const res = await buyExtras(env, site, owner, [addonExtra(site, l, key)!], checkoutUrls(r, `${A}/listing/${l.id}`))
           if (res.url) return new Response(null, { status: 303, headers: { location: res.url } })
-          return go(r, `${A}/listing/${l.id}`, { msg: `${addon.label} is on. ${money(addon.price)} a month has been added to your bill.` })
+          return go(r, `${A}/listing/${l.id}`, {
+            msg: `${addon.label} is on. ${money(addon.price)} a month has been added to your bill.`,
+            ...ev(['purchase'], { value: addon.price, tid: `addon-${l.id}-${key}-${Date.now()}`, items: [{ key, price: addon.price }] }),
+          })
         } catch (e) {
           console.error(`addon on: ${e}`)
           return go(r, `${A}/listing/${l.id}`, { err: 'The payment page would not open. Please try again in a minute.' })
