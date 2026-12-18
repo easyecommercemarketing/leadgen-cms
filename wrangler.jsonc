@@ -20,6 +20,12 @@
     }
   ],
 
+  // Counts listing views and contact attempts (written by /api/stats, read back once a day). Created on first use.
+  "analytics_engine_datasets": [{ "binding": "DIR_STATS", "dataset": "leadgen_dir_stats" }],
+
+  // Daily job at 09:00 UTC: copy yesterday's listing stats into D1, send directory follow-up emails and reports
+  "triggers": { "crons": ["0 9 * * *"] },
+
   "r2_buckets": [
     { "binding": "MEDIA", "bucket_name": "leadgen-cms-media" }
   ],
@@ -31,12 +37,15 @@
     "ACCESS_TEAM_DOMAIN": "easyecom.cloudflareaccess.com",
     "ACCESS_AUD": "3927bb4d9c570109556c649a08a2d8fc4c4f7857b52c891776793861ce82b4ca",
     // Set to "true" ONLY in local dev (.dev.vars) to skip the Access check
-    "DEV_BYPASS_AUTH": "false"
+    "DEV_BYPASS_AUTH": "false",
+    // Same as account_id above; used to read Analytics Engine stats back
+    "CF_ACCOUNT_ID": "c2a568a023ecb737be5a681aa16be312"
   },
 
   // Secrets (set with: npx wrangler secret put NAME)
   //   TURNSTILE_SECRET   - Cloudflare Turnstile secret key for form spam protection (optional)
   //   RESEND_API_KEY     - for lead notification emails via Resend (optional)
+  //   CF_ANALYTICS_TOKEN - API token with Account Analytics: Read, for directory listing stats (optional)
 
   "observability": { "enabled": true }
 }

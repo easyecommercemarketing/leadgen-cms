@@ -17,6 +17,7 @@ import {
   premiumFor,
   premiumTaken,
   allPlacesWithCounts,
+  bundlePrices,
   sectorCountsIn,
   COUNT_CAP,
   sectorBySlug,
@@ -92,9 +93,50 @@ async function sectorCountsInAll(env: Env, siteId: number, placeIds: number[]) {
   return new Map(results.map((r) => [r.k, r.n]))
 }
 
-/** data-* attributes that make a click on a business's contact details a GA4 business_contact event. */
+/**
+ * data-* attributes that make a click on a business's contact details a GA4 business_contact event,
+ * and count it for the business's own stats (data-lc, see STATS_JS in the layout).
+ */
 function track(l: Listing, method: 'phone' | 'email' | 'website') {
-  return { 'data-ev': 'business_contact', 'data-method': method, 'data-business': l.name, 'data-sector': l.sector_name || '', 'data-town': l.place_name || '' }
+  return {
+    'data-ev': 'business_contact',
+    'data-method': method,
+    'data-business': l.name,
+    'data-sector': l.sector_name || '',
+    'data-town': l.place_name || '',
+    'data-lc': 'contact',
+    'data-lid': String(l.id),
+    'data-m': method,
+  }
+}
+
+const ATTEMPT_LABEL = { phone: 'Phone number', email: 'Email address', website: 'Website' } as const
+
+/**
+ * A greyed button for a contact detail a free listing doesn't show. Clicking it tells the visitor so, offers
+ * businesses nearby that do show it, and counts as a contact attempt in the business's stats.
+ */
+function AttemptButton(props: { l: Listing; method: 'phone' | 'email' | 'website'; children: any; class?: string }) {
+  const { l, method } = props
+  return (
+    <button
+      type="button"
+      class={props.class || 'chip off'}
+      title={`${ATTEMPT_LABEL[method]} not available`}
+      data-lc="attempt"
+      data-lid={String(l.id)}
+      data-m={method}
+      data-name={l.name}
+      data-slug={l.slug}
+      data-ev="contact_attempt"
+      data-method={method}
+      data-business={l.name}
+      data-sector={l.sector_name || ''}
+      data-town={l.place_name || ''}
+    >
+      {props.children}
+    </button>
+  )
 }
 
 function initials(name: string) {
@@ -116,7 +158,7 @@ export function ListingCard(props: { site: Site; l: Listing & { page_package?: s
   const pkg = l.page_package ? cfg.premium.find((p) => p.key === l.page_package) : null
   const href = listingPath(l)
   return (
-    <article class={`lcard${props.featured ? ' feat' : ''}`}>
+    <article class={`lcard${props.featured ? ' feat' : ''}`} data-lid={String(l.id)}>
       <a class="lc-logo" href={href} tabindex={-1} aria-hidden="true">
         {l.logo ? <img src={l.logo} alt="" loading="lazy" /> : <span>{initials(l.name)}</span>}
       </a>
@@ -141,7 +183,11 @@ export function ListingCard(props: { site: Site; l: Listing & { page_package?: s
             <a class="chip" href={`tel:${v.phone.replace(/\s+/g, '')}`} rel="nofollow" {...track(l, 'phone')}>
               ☎ {v.phone}
             </a>
-          ) : null}
+          ) : (
+            <AttemptButton l={l} method="phone">
+              ☎ Phone
+            </AttemptButton>
+          )}
           {v.email ? (
             <a class="chip" href={`mailto:${v.email}`} rel="nofollow" {...track(l, 'email')}>
               ✉ Email
@@ -626,13 +672,12 @@ async function businessPage(env: Env, site: Site, slug: string) {
       },
     ],
   }
-  const nothing = !v.phone && !v.email && !v.website
   return html(
     <Layout site={site} seo={seo} bodyClass="dir">
       <section class="dhead biz">
         <div class="wrap">
           <Crumbs items={crumbs} />
-          <div class="bizhead">
+          <div class="bizhead" data-lid={String(l.id)} data-lview="1">
             <div class="lc-logo big">{l.logo ? <img src={l.logo} alt={`${l.name} logo`} /> : <span>{initials(l.name)}</span>}</div>
             <div>
               <h1>
@@ -721,7 +766,25 @@ async function businessPage(env: Env, site: Site, slug: string) {
                   Visit website
                 </a>
               ) : null}
-              {nothing ? <p class="muted small">This business hasn't added contact details yet.</p> : null}
+              {!v.phone || !v.email || !v.website ? (
+                <div class="attempts">
+                  {!v.phone ? (
+                    <AttemptButton l={l} method="phone" class="btn ghost block off">
+                      ☎ Phone number
+                    </AttemptButton>
+                  ) : null}
+                  {!v.email ? (
+                    <AttemptButton l={l} method="email" class="btn ghost block off">
+                      ✉ Email address
+                    </AttemptButton>
+                  ) : null}
+                  {!v.website ? (
+                    <AttemptButton l={l} method="website" class="btn ghost block off">
+                      ↗ Website
+                    </AttemptButton>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
             {l.verified ? (
               <div class="verified-card">
@@ -1391,7 +1454,7 @@ function SignupForm(props: { ctx: Ctx; b: Block }) {
               <h3 class="full" style="margin-top:8px">
                 Contact details{' '}
                 <span class="muted small" style="font-weight:400">
-                  shown when you switch on the add-on
+                  shown when you switch on the add-on{bundlePrices(site) ? ` · all three for ${money(cfg.bundle_price)}/month` : ''}
                 </span>
               </h3>
               {cfg.addons.map((a) => (
@@ -1439,6 +1502,9 @@ function SignupForm(props: { ctx: Ctx; b: Block }) {
               <div class="full">
                 <div class="total" hidden>
                   Monthly total: <b></b>
+                  {cfg.trial_days ? (
+                    <span class="small muted"> · {cfg.trial_days === 30 ? 'first month' : `first ${cfg.trial_days} days`} free for new customers</span>
+                  ) : null}
                 </div>
                 <button class="btn lg block" type="submit">
                   Add my free listing
@@ -1446,7 +1512,7 @@ function SignupForm(props: { ctx: Ctx; b: Block }) {
               </div>
             </form>
             {raw(
-              `<script>(function(){var f=document.currentScript.previousElementSibling,p=${JSON.stringify(Object.fromEntries(cfg.addons.map((a) => [a.key, a.price])))};function u(){var t=0;f.querySelectorAll('[name=addons]:checked').forEach(function(c){t+=p[c.value]||0;var i=f.querySelector('[name='+c.value+']');if(i)i.required=true});f.querySelectorAll('[name=addons]:not(:checked)').forEach(function(c){var i=f.querySelector('[name='+c.value+']');if(i)i.required=false});var b=f.querySelector('button[type=submit]'),d=f.querySelector('.total');d.hidden=!t;d.querySelector('b').textContent='£'+(t%1?t.toFixed(2):t);b.textContent=t?'Continue to payment':'Add my free listing';if(t){f.dataset.ev='begin_checkout';f.dataset.value=t}else{delete f.dataset.ev}}f.addEventListener('change',u);u()})()</script>`,
+              `<script>(function(){var f=document.currentScript.previousElementSibling,p=${JSON.stringify(Object.fromEntries(cfg.addons.map((a) => [a.key, a.price])))},bp=${bundlePrices(site) ? cfg.bundle_price : 0};function u(){var t=0,n=0;f.querySelectorAll('[name=addons]:checked').forEach(function(c){t+=p[c.value]||0;n++;var i=f.querySelector('[name='+c.value+']');if(i)i.required=true});f.querySelectorAll('[name=addons]:not(:checked)').forEach(function(c){var i=f.querySelector('[name='+c.value+']');if(i)i.required=false});if(bp&&n===3)t=bp;var b=f.querySelector('button[type=submit]'),d=f.querySelector('.total');d.hidden=!t;d.querySelector('b').textContent='£'+(t%1?t.toFixed(2):t);b.textContent=t?'Continue to payment':'Add my free listing';if(t){f.dataset.ev='begin_checkout';f.dataset.value=t}else{delete f.dataset.ev}}f.addEventListener('change',u);u()})()</script>`,
             )}
           </div>
         </div>

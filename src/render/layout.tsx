@@ -18,6 +18,28 @@ ev.split(',').forEach(function(e){var o={};if(e==='purchase')o={transaction_id:t
 document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('a[data-ev],button[data-ev]');if(!a)return;var d=a.dataset;gtag('event',d.ev,{contact_method:d.method||'',business_name:d.business||'',sector:d.sector||'',town:d.town||'',transport_type:'beacon'})},true);
 document.addEventListener('submit',function(e){var f=e.target,d=f.dataset||{};if(!d.ev)return;if(d.ev==='search')gtag('event','search',{search_term:(f.q&&f.q.value)||'',town:(f.where&&f.where.value)||''});else gtag('event',d.ev,{value:parseFloat(d.value||'0')||0,currency:'GBP',transport_type:'beacon'})},true)}catch(x){}})()`
 
+/**
+ * Directory listing stats (see src/lib/dirstats.ts). Runs in the visitor's browser because pages come from the
+ * edge cache; crawlers mostly don't run it, so the counts are real people.
+ * - once the page has been visible for a second: one beacon with the listings shown (and the business page viewed)
+ * - a click on a shown phone/email/website (data-lc=contact) counts for that business
+ * - a click on a greyed button (data-lc=attempt) counts as a contact attempt, says the detail isn't available,
+ *   and lists businesses nearby that do show it
+ */
+const STATS_JS = (account: string) => `(function(){try{var B=window.DIR_BASE||'',U=B+'/api/stats',A=${JSON.stringify(account)};
+function send(o){try{var b=JSON.stringify(o);if(navigator.sendBeacon&&navigator.sendBeacon(U,new Blob([b],{type:'text/plain'})))return;fetch(U,{method:'POST',body:b,keepalive:true,headers:{'content-type':'text/plain'}})}catch(e){}}
+function seen(){var d={s:[]};document.querySelectorAll('[data-lid]').forEach(function(e){if(e.dataset.lc)return;var i=+e.dataset.lid;if(!i)return;if(e.dataset.lview)d.v=i;else if(d.s.indexOf(i)<0&&d.s.length<24)d.s.push(i)});if(d.v||d.s.length)send(d)}
+function go(){setTimeout(seen,1000)}if(document.visibilityState==='visible')go();else document.addEventListener('visibilitychange',function f(){if(document.visibilityState==='visible'){document.removeEventListener('visibilitychange',f);go()}});
+var L={phone:'phone number',email:'email address',website:'website'};function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+document.addEventListener('click',function(e){var a=e.target.closest&&e.target.closest('[data-lc]');if(!a)return;var k=a.dataset,id=+k.lid;if(!id)return;
+if(k.lc==='contact'){send({c:[id,k.m]});return}
+e.preventDefault();send({a:[id,k.m]});var box=a.closest('.lcard,.contact-card')||a.parentNode,old=box.querySelector('.apop');if(old)old.remove();
+var p=document.createElement('div');p.className='apop';p.setAttribute('role','status');
+p.innerHTML='<button type="button" class="x" aria-label="Close">\\u00d7</button><b>'+esc(k.name)+' hasn\\u2019t made its '+L[k.m]+' available here yet.</b><div class="alts small muted">Looking for businesses nearby that have\\u2026</div><a class="small" rel="nofollow" href="'+B+A+'/claim/'+esc(k.slug)+'">Is this your business? Claim it free</a>';
+box.appendChild(p);p.querySelector('.x').onclick=function(){p.remove()};
+fetch(B+'/api/directory/alternatives?lid='+id+'&m='+k.m).then(function(r){return r.json()}).then(function(list){var d=p.querySelector('.alts');d.className='alts';if(!list.length){d.textContent='';return}
+d.innerHTML='These businesses nearby show theirs:<ul>'+list.map(function(x){var h=x.m==='phone'?'tel:'+x.v.replace(/\\s+/g,''):x.m==='email'?'mailto:'+x.v:x.v;return '<li><a href="'+B+'/business/'+esc(x.slug)+'">'+esc(x.name)+'</a> \\u00b7 <a href="'+esc(h)+'" rel="nofollow" data-lc="contact" data-lid="'+x.id+'" data-m="'+x.m+'"'+(x.m==='website'?' target="_blank"':'')+'>'+esc(x.m==='website'?'Website':x.v)+'</a></li>'}).join('')+'</ul>'}).catch(function(){p.querySelector('.alts').textContent=''})},true)}catch(x){}})()`
+
 export type Seo = {
   title: string
   description?: string
@@ -170,6 +192,7 @@ export function Layout(props: { site: Site; seo: Seo; children: Child; bodyClass
             <div>{(s.footer?.text || `© ${site.name} {year}. All rights reserved.`).replace('{year}', String(new Date().getFullYear()))}</div>
           </div>
         </footer>
+        {s.directory ? raw(`<script>${STATS_JS(s.directory.account_path || '/account')}</script>`) : null}
       </body>
     </html>
   )

@@ -20,7 +20,9 @@ export async function sha256(s: string) {
 }
 
 export function normEmail(e: string) {
-  const v = String(e || '').trim().toLowerCase()
+  const v = String(e || '')
+    .trim()
+    .toLowerCase()
   return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v) && v.length <= 200 ? v : ''
 }
 
@@ -40,10 +42,10 @@ export async function findOrCreateOwner(env: Env, siteId: number, email: string,
 }
 
 /** Creates a login link for an owner. Returns the full URL. */
-export async function createLoginLink(env: Env, origin: string, base: string, owner: Owner, next = '') {
+export async function createLoginLink(env: Env, origin: string, base: string, owner: Pick<Owner, 'id'>, next = '', minutes = LINK_MINUTES) {
   const token = randomToken()
   await env.DB.prepare(`INSERT INTO dir_login_tokens (token_hash, owner_id, next, expires_at) VALUES (?, ?, ?, datetime('now', ?))`)
-    .bind(await sha256(token), owner.id, safeNext(next), `+${LINK_MINUTES} minutes`)
+    .bind(await sha256(token), owner.id, safeNext(next), `+${minutes} minutes`)
     .run()
   return `${origin}${base}/account/login?token=${token}`
 }
@@ -100,7 +102,10 @@ export async function currentOwner(env: Env, site: Site, req: Request): Promise<
 
 export async function endSession(env: Env, req: Request) {
   const id = (req.headers.get('cookie') || '').match(new RegExp(`${SESSION_COOKIE}=([a-f0-9]{64})`))?.[1]
-  if (id) await env.DB.prepare('DELETE FROM dir_sessions WHERE id_hash = ?').bind(await sha256(id)).run()
+  if (id)
+    await env.DB.prepare('DELETE FROM dir_sessions WHERE id_hash = ?')
+      .bind(await sha256(id))
+      .run()
 }
 
 /** Only same-site paths are allowed as a post-login destination. */
@@ -128,12 +133,12 @@ export async function sendEmail(env: Env, site: Site, to: string, subject: strin
   }
 }
 
-export function emailShell(site: Site, inner: string) {
+export function emailShell(site: Site, inner: string, footer = '') {
   const c = site.theme.colors || {}
   return `<div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#1f2330;font-size:15px;line-height:1.55">
   <div style="background:${c.dark || '#14213d'};color:#fff;padding:18px 24px;border-radius:8px 8px 0 0;font-weight:700;font-size:18px">${site.name}</div>
   <div style="border:1px solid #e6e3e1;border-top:0;padding:24px;border-radius:0 0 8px 8px">${inner}</div>
-  <p style="color:#888;font-size:12px;text-align:center">${site.domain}</p></div>`
+  <p style="color:#888;font-size:12px;text-align:center">${footer || site.domain}</p></div>`
 }
 
 export function emailButton(site: Site, href: string, label: string) {

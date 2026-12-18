@@ -69,7 +69,20 @@ export type Sub = {
   stripe_price_id: string
   current_period_end: string | null
   ending: number
+  trial_end: string | null // set while a free trial runs: when it starts charging
   created_at: string
+}
+
+/** The three contact extras bundled at bundle_price, split across them so they add up exactly (e.g. 0.83 + 0.83 + 0.84). */
+export function bundlePrices(site: Site): Record<string, number> | null {
+  const cfg = dirConfig(site)
+  const keys = ['website', 'email', 'phone'].filter((k) => cfg.addons.some((a) => a.key === k))
+  if (!cfg.bundle_price || keys.length !== 3) return null
+  const full = keys.reduce((t, k) => t + cfg.addons.find((a) => a.key === k)!.price, 0)
+  if (cfg.bundle_price >= full) return null
+  const pence = Math.round(cfg.bundle_price * 100)
+  const each = Math.floor(pence / 3)
+  return Object.fromEntries(keys.map((k, i) => [k, (i === 2 ? pence - 2 * each : each) / 100]))
 }
 
 export const DEFAULT_ADDONS: DirAddon[] = [
@@ -80,7 +93,12 @@ export const DEFAULT_ADDONS: DirAddon[] = [
 
 export function dirConfig(
   site: Site,
-): Required<Pick<DirectoryConfig, 'addons' | 'premium' | 'currency' | 'moderate' | 'per_page' | 'account_path' | 'add_path' | 'pricing_path' | 'copy'>> &
+): Required<
+  Pick<
+    DirectoryConfig,
+    'addons' | 'premium' | 'currency' | 'moderate' | 'per_page' | 'account_path' | 'add_path' | 'pricing_path' | 'copy' | 'trial_days' | 'bundle_price'
+  >
+> &
   DirectoryConfig {
   const d = site.settings.directory || {}
   return {
@@ -94,6 +112,8 @@ export function dirConfig(
     add_path: d.add_path || '/add-listing',
     pricing_path: d.pricing_path || '/pricing',
     copy: d.copy || {},
+    trial_days: Math.max(0, Math.min(90, Math.round(d.trial_days ?? 30))),
+    bundle_price: Math.max(0, d.bundle_price ?? 2.5),
   }
 }
 
@@ -262,6 +282,16 @@ export async function findListings(
     env.DB.prepare(`SELECT COUNT(*) n FROM (SELECT 1 FROM dir_listings l WHERE ${w} LIMIT ${COUNT_CAP + 1})`).bind(...binds),
   ])
   return { listings: (list.results as Listing[]) || [], total: ((count.results?.[0] as { n: number }) || { n: 0 }).n }
+}
+
+/** Published listings in a sector and town that pay for extras (read from the paying end of the list index). */
+export async function payingListings(env: Env, siteId: number, sectorId: number, placeId: number, exceptId: number, limit = 12) {
+  const { results } = await env.DB.prepare(
+    `${LISTING_SELECT} WHERE l.site_id = ? AND l.status = 'published' AND l.sector_id = ? AND l.place_id = ? AND l.paid > 0 AND l.id != ? ORDER BY l.paid DESC, l.name LIMIT ?`,
+  )
+    .bind(siteId, sectorId, placeId, exceptId, limit)
+    .all<Listing>()
+  return results
 }
 
 /** Listings holding an active premium placement on a page, best package first. */

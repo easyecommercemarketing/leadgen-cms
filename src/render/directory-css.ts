@@ -111,4 +111,16 @@ export const DIRECTORY_CSS = `
 .verified-card b{font-family:var(--f-heading);font-size:1.05rem;color:#147049}.verified-card p{margin:.3em 0 .5em;font-size:.92rem}
 .claim-card{border:2px dashed color-mix(in srgb,var(--c-primary) 70%,var(--c-border));background:color-mix(in srgb,var(--c-primary) 8%,#fff);border-radius:var(--radius);padding:20px}
 .claim-card b{font-family:var(--f-heading);font-size:1.1rem}.claim-card p{font-size:.92rem;margin:.4em 0 1em}
+
+/* contact details a free listing doesn't show: greyed, and a click explains why and offers businesses that do */
+.chip.off,button.chip.off{background:transparent;color:var(--c-muted,#777);border:1px dashed var(--c-border);cursor:pointer;font:inherit;font-size:.86rem;font-weight:600}
+.attempts{display:grid;gap:8px;margin-top:12px}
+.btn.off{opacity:.75;border-style:dashed;cursor:pointer;color:var(--c-muted,#666)}
+.apop{position:relative;margin:10px 0 4px;padding:14px 40px 14px 16px;border:1px solid var(--c-border);border-left:4px solid var(--c-primary);border-radius:10px;background:#fff;font-size:.92rem;box-shadow:0 8px 22px rgba(20,33,61,.08);grid-column:1/-1}
+.apop b{display:block;margin-bottom:4px}.apop ul{margin:6px 0 8px;padding-left:18px}.apop li{margin:3px 0}
+.apop .x{position:absolute;top:6px;right:8px;background:none;border:0;font-size:1.3rem;line-height:1;cursor:pointer;color:var(--c-muted,#777)}
+.statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:10px 0}
+.statgrid div{border:1px solid var(--c-border);border-radius:10px;padding:10px 12px;background:#fff}
+.statgrid b{display:block;font-size:1.5rem;font-family:var(--f-heading)}.statgrid span{font-size:.82rem;color:var(--c-muted,#666)}
+.nudge{background:color-mix(in srgb,var(--c-primary) 14%,#fff);border-radius:8px;padding:6px 10px;margin-top:6px;font-size:.84rem;font-weight:600}
 `
