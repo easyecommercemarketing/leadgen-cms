@@ -4,6 +4,8 @@ import { bumpCache, getSite } from '../lib/db'
 import { slugify } from '../lib/util'
 import { dirConfig, freeListingSlug, listingById, listingSubs, money, type Listing, type Place, type Sector } from '../lib/directory'
 import { findOrCreateOwner, normEmail, sendEmail, emailShell, emailButton } from '../lib/dirauth'
+import { nurtureOn, nurtureStart, offerLine, reportsOn, runDaily } from '../lib/dirmail'
+import { lastDays, statsReadable, totalsFor } from '../lib/dirstats'
 import { Admin, Field, Pager, page } from './ui'
 
 // Admin for the business directory: approve listings, edit anything, manage sectors and places, see revenue.
@@ -30,6 +32,7 @@ function Tabs(props: { s: Site; on: string }) {
       {t('sectors', '/sectors', 'Sectors')}
       {t('places', '/places', 'Places')}
       {t('owners', '/owners', 'Accounts')}
+      {t('followup', '/followup', 'Follow-up')}
     </div>
   )
 }
@@ -207,7 +210,7 @@ async function moderationEmail(env: Env, s: Site, l: Listing, status: string, no
   const live = `https://${s.domain}/business/${l.slug}`
   const html =
     status === 'published'
-      ? `<p>Good news: <b>${l.name}</b> is now live on ${s.name}.</p>${emailButton(s, live, 'See your listing')}<p>Want customers to call, email or visit your website straight from your listing? Switch on your contact details from <a href="https://${s.domain}${cfg.account_path}">your account</a>.</p>`
+      ? `<p>Good news: <b>${l.name}</b> is now live on ${s.name}.</p>${emailButton(s, live, 'See your listing')}<p>Right now people who find you can read about you, but they can't call, email or visit your website: contact details are hidden on a free listing. Switch them on from <a href="https://${s.domain}${cfg.account_path}">your account</a>.</p>${await offerLine(env, s, l.owner_id!)}`
       : `<p>We couldn't approve <b>${l.name}</b> on ${s.name}.</p>${note ? `<p><b>Why:</b> ${note}</p>` : ''}<p>You can update it from <a href="https://${s.domain}${cfg.account_path}">your account</a> and it will be checked again.</p>`
   await sendEmail(env, s, owner.email, status === 'published' ? `${l.name} is live on ${s.name}` : `About your ${s.name} listing`, emailShell(s, html))
 }
@@ -229,6 +232,7 @@ directoryAdmin.post('/sites/:sid/directory/listings/:id/status', async (c) => {
     .bind(status, note, verified, verified, verified, l.id)
     .run()
   await bumpCache(c.env, s.id)
+  if (status === 'published' && l.owner_id) await nurtureStart(c.env, l.owner_id).run()
   if (l.status !== status && (status === 'published' || status === 'rejected') && f.notify !== 'no')
     c.executionCtx.waitUntil(moderationEmail(c.env, s, l, status, note))
   return c.redirect(`/sites/${s.id}/directory?msg=${encodeURIComponent(`${l.name}: ${status}`)}${status === 'published' ? '&status=pending' : ''}`)
@@ -692,10 +696,12 @@ directoryAdmin.post('/sites/:sid/directory/claims/:id', async (c) => {
       ).bind(cl.listing_id, cl.id),
     )
   }
+  if (decision === 'approved') stmts.push(nurtureStart(c.env, cl.owner_id))
   await c.env.DB.batch(stmts)
   await bumpCache(c.env, s.id)
   const cfg = dirConfig(s)
   const acct = `https://${s.domain}${cfg.account_path}`
+  const offer = decision === 'approved' ? await offerLine(c.env, s, cl.owner_id) : ''
   c.executionCtx.waitUntil(
     sendEmail(
       c.env,
@@ -705,7 +711,7 @@ directoryAdmin.post('/sites/:sid/directory/claims/:id', async (c) => {
       emailShell(
         s,
         decision === 'approved'
-          ? `<p>Hi ${cl.name.split(' ')[0] || 'there'},</p><p>Your claim has been approved: <b>${cl.listing}</b> is now in your account and shows a <b>Verified</b> badge.</p>${emailButton(s, acct, 'Manage your listing')}<p>From your account you can update the details and switch on your phone number, email address and website link.</p>`
+          ? `<p>Hi ${cl.name.split(' ')[0] || 'there'},</p><p>Your claim has been approved: <b>${cl.listing}</b> is now in your account and shows a <b>Verified</b> badge.</p>${emailButton(s, acct, 'Manage your listing')}<p>From your account you can update the details and switch on your phone number, email address and website link, so customers can contact you straight from the page.</p>${offer}`
           : `<p>Hi ${cl.name.split(' ')[0] || 'there'},</p><p>We couldn't approve your claim for <b>${cl.listing}</b>.</p>${note ? `<p><b>Why:</b> ${note}</p>` : ''}<p>If you think this is a mistake, reply to this email or contact us through the website.</p>`,
       ),
     ),
@@ -1127,4 +1133,233 @@ directoryAdmin.get('/sites/:sid/directory/owners', async (c) => {
       </table>
     </Admin>,
   )
+})
+
+// ---------------------------------------------------------------- follow-up: who to contact first
+
+type FollowOwner = {
+  id: number
+  email: string
+  name: string
+  notes: string
+  emails_off: number
+  nurture_from: string | null
+  created_at: string
+  mrr: number
+  abandoned: number
+  claim_phone: string | null
+  last_email: string | null
+}
+
+/** "day7 on 2026-12-18" → "Day 7 email, 2026-12-18"; "report:2026-12 on …" → "December 2026 report, …" */
+function emailName(v: string) {
+  const [kind, date] = v.split(' on ')
+  const m = kind.match(/^report:(\d{4})-(\d{2})$/)
+  const name = m
+    ? `${new Date(Date.UTC(+m[1], +m[2] - 1, 1)).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })} report`
+    : kind.replace(/^day(\d+)$/, 'Day $1 email')
+  return `${name}, ${date || ''}`
+}
+
+directoryAdmin.get('/sites/:sid/directory/followup', async (c) => {
+  const s = await siteFor(c)
+  if (!s) return c.notFound()
+  const env = c.env
+  const show = c.req.query('show') || 'todo'
+  const { results: owners } = await env.DB.prepare(
+    `SELECT o.id, o.email, o.name, o.notes, o.emails_off, o.nurture_from, o.created_at,
+       (SELECT COALESCE(SUM(x.price), 0) FROM dir_subscriptions x JOIN dir_listings l ON l.id = x.listing_id WHERE l.owner_id = o.id AND x.status = 'active') mrr,
+       (SELECT COUNT(*) FROM dir_subscriptions x JOIN dir_listings l ON l.id = x.listing_id WHERE l.owner_id = o.id AND x.status = 'pending' AND x.created_at < datetime('now', '-30 minutes')) abandoned,
+       (SELECT cl.phone FROM dir_claims cl WHERE cl.owner_id = o.id ORDER BY cl.id DESC LIMIT 1) claim_phone,
+       (SELECT e.kind || ' on ' || substr(e.sent_at, 1, 10) FROM dir_email_log e WHERE e.owner_id = o.id AND e.status = 'sent' ORDER BY e.id DESC LIMIT 1) last_email
+     FROM dir_owners o WHERE o.site_id = ? AND EXISTS (SELECT 1 FROM dir_listings l WHERE l.owner_id = o.id) ORDER BY o.created_at DESC LIMIT 400`,
+  )
+    .bind(s.id)
+    .all<FollowOwner>()
+  const ids = owners.map((o) => o.id)
+  const listings: any[] = []
+  for (let i = 0; i < ids.length; i += 90) {
+    const chunk = ids.slice(i, i + 90)
+    const { results } = await env.DB.prepare(
+      `SELECT l.id, l.owner_id, l.name, l.slug, l.status, l.verified, l.tagline, l.description, l.hours, l.phone, l.sector_id, l.place_id, l.paid,
+         s.name sector_name, p.name place_name
+       FROM dir_listings l LEFT JOIN dir_sectors s ON s.id = l.sector_id LEFT JOIN dir_places p ON p.id = l.place_id
+       WHERE l.owner_id IN (${chunk.map(() => '?').join(',')})`,
+    )
+      .bind(...chunk)
+      .all<any>()
+    listings.push(...results)
+  }
+  const [from, to] = lastDays(30)
+  const stats = await totalsFor(
+    env,
+    listings.map((l) => l.id),
+    from,
+    to,
+  )
+  // how many businesses pay in each sector + town (read from the small subscriptions table)
+  const { results: payingRows } = await env.DB.prepare(
+    `SELECT l.sector_id, l.place_id, COUNT(DISTINCT l.id) n FROM dir_subscriptions x JOIN dir_listings l ON l.id = x.listing_id
+     WHERE x.site_id = ? AND x.status = 'active' GROUP BY l.sector_id, l.place_id`,
+  )
+    .bind(s.id)
+    .all<{ sector_id: number; place_id: number; n: number }>()
+  const paying = new Map(payingRows.map((r) => [`${r.sector_id}:${r.place_id}`, r.n]))
+
+  const rows = owners.map((o) => {
+    const ls = listings.filter((l) => l.owner_id === o.id)
+    const t = ls.reduce(
+      (a, l) => {
+        const x = stats.get(l.id)
+        if (x) ((a.views += x.views), (a.attempts += x.attempts))
+        return a
+      },
+      { views: 0, attempts: 0 },
+    )
+    const why: string[] = []
+    let score = 0
+    if (o.abandoned) ((score += 50), why.push("Started checkout but didn't finish"))
+    if (t.attempts) ((score += Math.min(30, t.attempts * 5)), why.push(`${t.attempts} contact attempts in 30 days`))
+    if (ls.some((l) => l.tagline && l.description)) ((score += 15), why.push('Filled in their listing'))
+    if (ls.some((l) => l.verified)) ((score += 10), why.push('Verified'))
+    const rivals = Math.max(0, ...ls.map((l) => (paying.get(`${l.sector_id}:${l.place_id}`) || 0) - (l.paid > 0 ? 1 : 0)))
+    if (rivals) ((score += 10), why.push(`${rivals} competitor${rivals === 1 ? ' pays' : 's pay'} on their page`))
+    if (t.views >= 10) ((score += 5), why.push(`${t.views} views in 30 days`))
+    if (!ls.some((l) => l.status === 'published')) ((score -= 40), why.push('No live listing yet'))
+    if (o.mrr > 0) score = -1000
+    return { o, ls, t, why, score, phone: o.claim_phone || ls.find((l) => l.phone)?.phone || '' }
+  })
+  const list = rows
+    .filter((r) => (show === 'paying' ? r.o.mrr > 0 : show === 'all' ? true : r.o.mrr <= 0))
+    .sort((a, b) => b.score - a.score || (a.o.created_at < b.o.created_at ? 1 : -1))
+  const msg = c.req.query('msg')
+  const flag = (on: boolean) => <b style={on ? 'color:#1d7a4c' : 'color:#a33'}>{on ? 'on' : 'off'}</b>
+  return page(
+    <Admin title="Follow-up" site={s} active="directory" user={c.get('user')}>
+      <h1>Follow-up</h1>
+      <Tabs s={s} on="followup" />
+      {msg ? (
+        <div class="flash" style="white-space:pre-line">
+          {msg}
+        </div>
+      ) : null}
+      <p class="muted">
+        Free accounts most worth a call or a personal email, best first. Listing stats: {flag(statsReadable(env) && !!env.DIR_STATS)} · Follow-up emails:{' '}
+        {flag(nurtureOn(s))} · Monthly reports: {flag(reportsOn(s))}
+      </p>
+      <form
+        method="post"
+        action={`/sites/${s.id}/directory/followup/run`}
+        style="margin:0 0 14px"
+        onsubmit="return confirm('Copy yesterday\'s stats and send any follow-up emails that are due today?')"
+      >
+        <button class="btn ghost">Run the daily job now</button> <span class="muted small">It also runs by itself every day at 09:00 UTC.</span>
+      </form>
+      <form class="filters" method="get">
+        <select name="show" onchange="this.form.submit()">
+          <option value="todo" selected={show === 'todo'}>
+            Not paying yet
+          </option>
+          <option value="paying" selected={show === 'paying'}>
+            Paying
+          </option>
+          <option value="all" selected={show === 'all'}>
+            Everyone
+          </option>
+        </select>
+      </form>
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th>Why now</th>
+            <th>Account</th>
+            <th>Listings</th>
+            <th>Last email</th>
+            <th style="width:30%">Your notes</th>
+          </tr>
+        </thead>
+        <tbody>
+          {list.map((r) => (
+            <tr>
+              <td class="small">
+                {r.o.mrr > 0 ? <b>Paying {money(r.o.mrr)}/month</b> : null}
+                {r.why.length ? (
+                  <ul style="margin:0;padding-left:16px">
+                    {r.why.map((w) => (
+                      <li>{w}</li>
+                    ))}
+                  </ul>
+                ) : r.o.mrr > 0 ? null : (
+                  <span class="muted">Nothing yet</span>
+                )}
+              </td>
+              <td>
+                <b>{r.o.name || r.o.email}</b>
+                <div class="small">
+                  <a href={`mailto:${r.o.email}`}>{r.o.email}</a>
+                </div>
+                {r.phone ? (
+                  <div class="small">
+                    <a href={`tel:${r.phone.replace(/\s+/g, '')}`}>{r.phone}</a>
+                  </div>
+                ) : null}
+                <div class="muted small">
+                  Joined {r.o.created_at.slice(0, 10)}
+                  {r.o.emails_off ? ' · unsubscribed from emails' : ''}
+                </div>
+              </td>
+              <td class="small">
+                {r.ls.map((l) => (
+                  <div>
+                    <a href={`/sites/${s.id}/directory/listings/${l.id}`}>{l.name}</a> <span class="muted">({l.status})</span>
+                    <div class="muted">
+                      {l.sector_name} · {l.place_name}
+                    </div>
+                  </div>
+                ))}
+                {r.t.views || r.t.attempts ? (
+                  <div style="margin-top:4px">
+                    30 days: {r.t.views} views, {r.t.attempts} contact attempts
+                  </div>
+                ) : null}
+              </td>
+              <td class="small">{r.o.last_email ? emailName(r.o.last_email) : <span class="muted">none</span>}</td>
+              <td>
+                <form method="post" action={`/sites/${s.id}/directory/owners/${r.o.id}/notes`}>
+                  <input type="hidden" name="show" value={show} />
+                  <textarea name="notes" rows={2} style="width:100%;min-height:52px" placeholder="Notes from calls and emails">
+                    {r.o.notes}
+                  </textarea>
+                  <button class="btn ghost" style="padding:4px 10px;font-size:.8rem">
+                    Save
+                  </button>
+                </form>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {!list.length ? <p class="muted">No accounts here yet.</p> : null}
+    </Admin>,
+  )
+})
+
+directoryAdmin.post('/sites/:sid/directory/owners/:id/notes', async (c) => {
+  const s = await siteFor(c)
+  if (!s) return c.notFound()
+  const f = await c.req.parseBody()
+  await c.env.DB.prepare('UPDATE dir_owners SET notes = ? WHERE id = ? AND site_id = ?')
+    .bind(String(f.notes || '').slice(0, 2000), Number(c.req.param('id')), s.id)
+    .run()
+  return c.redirect(`/sites/${s.id}/directory/followup?show=${encodeURIComponent(String(f.show || 'todo'))}&msg=${encodeURIComponent('Notes saved.')}`)
+})
+
+directoryAdmin.post('/sites/:sid/directory/followup/run', async (c) => {
+  const s = await siteFor(c)
+  if (!s) return c.notFound()
+  // local testing only: pretend it's another day (e.g. the 2nd of a month for the monthly reports)
+  const f = await c.req.parseBody()
+  const now = c.env.DEV_BYPASS_AUTH === 'true' && f.now ? new Date(String(f.now)) : new Date()
+  const out = await runDaily(c.env, s.id, now)
+  return c.redirect(`/sites/${s.id}/directory/followup?msg=${encodeURIComponent(out.join('\n') || 'Nothing to do.')}`)
 })

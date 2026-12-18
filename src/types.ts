@@ -12,6 +12,11 @@ export type Env = {
   STRIPE_WEBHOOK_SECRET?: string // whsec_… from the Stripe webhook for /api/stripe-webhook
   STRIPE_API?: string // only for local testing against a mock; defaults to https://api.stripe.com
   DEV_SHOW_LOGIN_LINKS?: string // "true" in local dev: show directory login links on screen instead of emailing them
+  DIR_STATS?: AnalyticsEngineDataset // Workers Analytics Engine: directory listing views and contact attempts
+  CF_ACCOUNT_ID?: string // for reading Analytics Engine back (its SQL API)
+  CF_ANALYTICS_TOKEN?: string // API token with Account Analytics: Read
+  STATS_API?: string // only for local testing against a mock; defaults to https://api.cloudflare.com
+  RESEND_API?: string // only for local testing against a mock; defaults to https://api.resend.com
 }
 
 export type NavItem = { label: string; href: string; children?: NavItem[]; button?: boolean } // children show as a dropdown; button = styled as a button
@@ -60,6 +65,10 @@ export type SiteSettings = {
   head_html?: string // extra tags for <head> (verification meta, pixels)
   routing?: { area_field?: string | string[]; copy_admin?: boolean } // lead routing to buyers
   directory?: DirectoryConfig // business directory (sectors × places, paid listings)
+  nurture_emails?: boolean // directory: send the follow-up emails to new free listings (days 3, 7, 14, 21)
+  monthly_reports?: boolean // directory: email every business its monthly listing report
+  email_daily_cap?: number // directory: most follow-up emails and reports sent in a day (default 60)
+  email_footer?: string // directory: sender name and postal address at the foot of follow-up emails
 }
 
 /** A paid extra on a directory listing, billed monthly. */
@@ -88,6 +97,8 @@ export type DirectoryConfig = {
   add_path?: string // the page with the directory_signup block, default /add-listing
   pricing_path?: string // default /pricing
   wp_redirects?: boolean // send old WordPress / Listify URLs to their new homes
+  trial_days?: number // free days for a business's first paid extras (default 30; 0 = no trial)
+  bundle_price?: number // monthly price for all three contact extras together (default 2.5; 0 = no bundle)
   copy?: Partial<Record<'sector_place_intro' | 'sector_intro' | 'place_intro' | 'empty', string>>
 }
 

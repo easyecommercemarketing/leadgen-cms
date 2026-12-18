@@ -21,8 +21,11 @@ import {
   type Owner,
 } from '../lib/dirauth'
 import {
+  bundlePrices,
   dirConfig,
   freeListingSlug,
+  payingListings,
+  visibleContact,
   listingById,
   listingPath,
   listingSubs,
@@ -36,7 +39,9 @@ import {
   type Sector,
   type Sub,
 } from '../lib/directory'
-import { billingOn, buyExtras, cancelExtra, getCheckoutSession, portalUrl, syncSubscription, type NewExtra } from '../lib/dirbilling'
+import { billingOn, buyExtras, cancelExtra, getCheckoutSession, portalUrl, syncSubscription, trialEligible, type NewExtra } from '../lib/dirbilling'
+import { competition, handleStatsBeacon, lastDays, totalsFor, zeroTotals, type Totals } from '../lib/dirstats'
+import { unsubscribe } from '../lib/dirmail'
 import { Layout } from '../render/layout'
 import { renderSearch } from '../render/directory'
 
@@ -158,11 +163,18 @@ async function readListingForm(r: Req, f: FormData): Promise<{ v?: ListingFields
   }
 }
 
-function addonExtra(site: Site, listing: { id: number; name: string }, key: string): NewExtra | null {
+function addonExtra(site: Site, listing: { id: number; name: string }, key: string, price?: number): NewExtra | null {
   const a = dirConfig(site).addons.find((x) => x.key === key)
   if (!a) return null
-  return { listing_id: listing.id, kind: a.key, price: a.price, label: `${a.label}: ${listing.name}`, plan: a.key, plan_name: a.label }
+  return { listing_id: listing.id, kind: a.key, price: price ?? a.price, label: `${a.label}: ${listing.name}`, plan: a.key, plan_name: a.label }
 }
+
+const shortDate = (sql: string | null) => {
+  const d = sql ? new Date(sql.replace(' ', 'T') + 'Z') : null
+  return d && !isNaN(d.getTime()) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', timeZone: 'UTC' }) : ''
+}
+const inFuture = (sql: string | null) => !!sql && Date.parse(sql.replace(' ', 'T') + 'Z') > Date.now()
+const trialWords = (days: number) => (days === 30 ? 'first month' : `first ${days} days`)
 
 /** Query params that make the page record GA4 conversion events once it loads (see GA_EVENTS_JS in the layout). */
 function ev(names: string[], o: { value?: number; tid?: string; items?: { key: string; price: number }[] } = {}): Record<string, string> {
@@ -282,7 +294,8 @@ async function signup(r: Req) {
   // paid add-ons: straight to Stripe
   if (addons.length && billingOn(r.env)) {
     try {
-      const extras = addons.map((k) => addonExtra(r.site, listing, k)!)
+      const bp = addons.length === 3 ? bundlePrices(r.site) : null
+      const extras = addons.map((k) => addonExtra(r.site, listing, k, bp?.[k])!)
       const res = await buyExtras(
         r.env,
         r.site,
@@ -385,6 +398,28 @@ async function dashboard(r: Req, owner: Owner) {
     .bind(owner.id)
     .all<Listing & { n_premium: number; monthly: number | null }>()
   const total = results.reduce((t, l) => t + (l.monthly || 0), 0)
+  const [from, to] = lastDays(30)
+  const stats = await totalsFor(
+    r.env,
+    results.map((l) => l.id),
+    from,
+    to,
+  )
+  const statLine = (l: Listing) => {
+    const t = stats.get(l.id)
+    if (!t || !(t.views + t.shown + t.attempts + t.contacts)) return <span class="muted">Numbers appear from the day after it goes live</span>
+    return (
+      <>
+        {t.views.toLocaleString('en-GB')} views · shown {t.shown.toLocaleString('en-GB')} times
+        {t.attempts ? <div class="nudge">Customers tried to contact you {t.attempts === 1 ? 'once' : `${t.attempts} times`}</div> : null}
+        {t.contacts ? (
+          <div>
+            {t.contacts} {t.contacts === 1 ? 'click' : 'clicks'} on your contact details
+          </div>
+        ) : null}
+      </>
+    )
+  }
   return page(
     r,
     'Your account',
@@ -420,6 +455,7 @@ async function dashboard(r: Req, owner: Owner) {
                 <th>Business</th>
                 <th>Status</th>
                 <th>Showing</th>
+                <th>Last 30 days</th>
                 <th>Per month</th>
                 <th></th>
               </tr>
@@ -458,6 +494,7 @@ async function dashboard(r: Req, owner: Owner) {
                       ...(l.n_premium ? [`${l.n_premium} featured ${l.n_premium === 1 ? 'spot' : 'spots'}`] : []),
                     ].join(', ') || <span class="muted">Free listing</span>}
                   </td>
+                  <td class="small">{l.status === 'published' ? statLine(l) : null}</td>
                   <td>{l.monthly ? money(l.monthly) : '£0'}</td>
                   <td>
                     <a class="btn" style="padding:8px 16px" href={`${cfg.account_path}/listing/${l.id}`}>
@@ -500,12 +537,71 @@ async function sectorOptions(env: Env, siteId: number) {
   return results
 }
 
+function StatsPanel(props: { t: Totals; comp: { others: number; paying: number }; l: Listing; anyOn: boolean }) {
+  const { t, comp, l } = props
+  const n = (v: number) => v.toLocaleString('en-GB')
+  const where = (count: number) =>
+    `${count === 1 ? l.sector_singular || 'business' : (l.sector_name || 'businesses').toLowerCase()} in ${l.place_name || 'your town'}`
+  const empty = !(t.views + t.shown + t.attempts + t.contacts)
+  return (
+    <div class="panel">
+      <h2 style="margin-bottom:4px">How your listing did in the last 30 days</h2>
+      {empty ? (
+        <p class="muted small">Your numbers appear here from the day after your listing goes live. They update once a day and only count real visitors.</p>
+      ) : (
+        <>
+          <div class="statgrid">
+            <div>
+              <b>{n(t.views)}</b>
+              <span>views of your listing</span>
+            </div>
+            <div>
+              <b>{n(t.shown)}</b>
+              <span>times shown in lists and searches</span>
+            </div>
+            {t.attempts || !props.anyOn ? (
+              <div>
+                <b>{n(t.attempts)}</b>
+                <span>tries to find details you don't show</span>
+              </div>
+            ) : null}
+            {props.anyOn ? (
+              <div>
+                <b>{n(t.contacts)}</b>
+                <span>clicks on your phone, email or website</span>
+              </div>
+            ) : null}
+          </div>
+          <p class="small muted" style="margin:0">
+            Updated once a day. Only real visitors are counted, not search engine robots.
+          </p>
+        </>
+      )}
+      {comp.others ? (
+        <p class="small" style="margin:10px 0 0">
+          {n(comp.others)} other {where(comp.others)} {comp.others === 1 ? 'is' : 'are'} listed
+          {comp.paying ? `, and ${n(comp.paying)} of them ${comp.paying === 1 ? 'shows its' : 'show their'} contact details` : ''}.
+        </p>
+      ) : null}
+    </div>
+  )
+}
+
 async function listingPage(r: Req, owner: Owner, l: Listing) {
   const cfg = dirConfig(r.site)
   const [subs, sectors] = await Promise.all([listingSubs(r.env, l.id), sectorOptions(r.env, r.site.id)])
   const active = (k: string) => subs.find((x) => x.kind === k && x.status === 'active')
   const premium = subs.filter((x) => x.kind === 'premium' && x.status === 'active')
   const included = new Set(premium.flatMap((x) => cfg.premium.find((p) => p.key === x.package)?.includes || []))
+  const [from, to] = lastDays(30)
+  const [t, comp, trial] = await Promise.all([
+    totalsFor(r.env, [l.id], from, to).then((m) => m.get(l.id) || zeroTotals()),
+    competition(r.env, r.site.id, l.sector_id, l.place_id, l.id),
+    billingOn(r.env) ? trialEligible(r.env, r.site, owner) : Promise.resolve(false),
+  ])
+  const bp = bundlePrices(r.site)
+  const noneOn = cfg.addons.every((a) => !active(a.key) && !included.has(a.key))
+  const attemptsFor = (k: string) => (t as any)[`attempt_${k}`] || 0
   const field = (name: string, label: string, value: string, o: { type?: string; max?: number; full?: boolean; help?: string } = {}) => (
     <div class={o.full ? 'full' : undefined}>
       <label for={`e-${name}`}>
@@ -546,6 +642,7 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
       {l.status === 'rejected' && l.admin_note ? <div class="flash err">{l.admin_note}</div> : null}
       <div style="height:16px"></div>
       <Flash url={r.url} />
+      {l.status === 'published' ? <StatsPanel t={t} comp={comp} l={l} anyOn={!noneOn} /> : null}
       <div class="dgrid">
         <div class="panel">
           <h2>Listing details</h2>
@@ -602,12 +699,22 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
                                 ? `Ends ${row.current_period_end?.slice(0, 10) || 'soon'}`
                                 : row.source === 'manual'
                                   ? 'On (complimentary)'
-                                  : `On · ${money(row.price)}/month`) +
+                                  : inFuture(row.trial_end)
+                                    ? `On · free until ${shortDate(row.trial_end)}, then ${money(row.price)}/month`
+                                    : `On · ${money(row.price)}/month`) +
                               (inc && !row.ending && row.source !== 'manual' ? '. Your featured spot already includes this, so you can turn it off.' : '')
                             : inc
                               ? 'Included in your featured spot'
-                              : `${money(a.price)}/month`}
+                              : trial
+                                ? `Free for ${cfg.trial_days} days, then ${money(a.price)}/month`
+                                : `${money(a.price)}/month`}
                         </div>
+                        {!row && !inc && attemptsFor(a.key) ? (
+                          <div class="nudge">
+                            Someone looked for your {a.label.toLowerCase()} {attemptsFor(a.key) === 1 ? 'once' : `${attemptsFor(a.key)} times`} in the last 30
+                            days
+                          </div>
+                        ) : null}
                       </td>
                       <td style="text-align:right">
                         {inc && !row ? (
@@ -635,8 +742,8 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
                           >
                             <input type="hidden" name="key" value={a.key} />
                             <input type="hidden" name="action" value="on" />
-                            <button class="btn" style="padding:7px 14px;font-size:.88rem">
-                              Turn on
+                            <button class="btn" style="padding:7px 14px;font-size:.88rem;white-space:nowrap">
+                              {trial ? 'Try free' : 'Turn on'}
                             </button>
                           </form>
                         )}
@@ -646,6 +753,30 @@ async function listingPage(r: Req, owner: Owner, l: Listing) {
                 })}
               </tbody>
             </table>
+            {bp && noneOn && billingOn(r.env) ? (
+              l.phone && l.email && l.website ? (
+                <form
+                  method="post"
+                  action={`${cfg.account_path}/listing/${l.id}/addon`}
+                  style="margin-top:12px"
+                  data-ev="begin_checkout"
+                  data-value={String(cfg.bundle_price)}
+                >
+                  <input type="hidden" name="key" value="bundle" />
+                  <input type="hidden" name="action" value="on" />
+                  <button class="btn block">All three for {money(cfg.bundle_price)}/month</button>
+                  {trial ? (
+                    <p class="small muted center" style="margin:6px 0 0">
+                      {trialWords(cfg.trial_days)} free, cancel any time
+                    </p>
+                  ) : null}
+                </form>
+              ) : (
+                <p class="small muted" style="margin-top:10px">
+                  Save your phone, email and website in the form to get all three for {money(cfg.bundle_price)}/month.
+                </p>
+              )
+            ) : null}
             {!billingOn(r.env) ? <p class="small muted">Online payments are not switched on yet. Contact us to add extras.</p> : null}
           </div>
           {cfg.premium.length ? (
@@ -1009,6 +1140,34 @@ async function submitClaim(r: Req, owner: Owner, slug: string) {
   return go(r, `${A}/claim/${slug}`, ev(['claim_listing']))
 }
 
+/**
+ * GET /api/directory/alternatives?lid=&m=phone: up to three businesses in the same sector and town that show
+ * the detail a free listing doesn't (shown when a visitor clicks a greyed button). Cached for an hour.
+ */
+async function alternatives(r: Req) {
+  const id = Number(r.url.searchParams.get('lid')) || 0
+  const m = r.url.searchParams.get('m') || ''
+  if (!id || !['phone', 'email', 'website'].includes(m)) return Response.json([])
+  const key = new Request(`https://${r.site.domain}/api/directory/alternatives?lid=${id}&m=${m}&v=${r.site.cache_version}`)
+  const cache = (globalThis as any).caches?.default as Cache | undefined
+  const hit = await cache?.match(key)
+  if (hit) return hit
+  const l = await r.env.DB.prepare('SELECT id, sector_id, place_id FROM dir_listings WHERE id = ? AND site_id = ?')
+    .bind(id, r.site.id)
+    .first<{ id: number; sector_id: number | null; place_id: number | null }>()
+  const out: { id: number; name: string; slug: string; m: string; v: string }[] = []
+  if (l?.sector_id && l.place_id) {
+    for (const x of await payingListings(r.env, r.site.id, l.sector_id, l.place_id, l.id)) {
+      const v = (visibleContact(r.site, x) as any)[m] as string
+      if (v) out.push({ id: x.id, name: x.name, slug: x.slug, m, v })
+      if (out.length >= 3) break
+    }
+  }
+  const res = Response.json(out, { headers: { 'cache-control': 'public, max-age=3600' } })
+  if (cache) r.ctx.waitUntil(cache.put(key, res.clone()))
+  return res
+}
+
 // ---------------------------------------------------------------- router
 
 /** Handles /search, /account/* and /api/directory/*. Returns null for anything else. */
@@ -1029,9 +1188,54 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
     return Response.json(list, { headers: { 'cache-control': 'public, max-age=3600' } })
   }
   if (path === '/api/directory/signup' && isPost) return signup(r)
+  if (path === '/api/stats') return handleStatsBeacon(req, env, site)
+  if (path === '/api/directory/alternatives') return alternatives(r)
 
   if (path !== A && !path.startsWith(A + '/')) return null
   const sub = path.slice(A.length) || '/'
+
+  // ---- unsubscribe from follow-up emails and reports (link in every one of those emails)
+  if (sub === '/emails-off') {
+    const o = Number(url.searchParams.get('o')) || 0
+    const k = url.searchParams.get('k') || ''
+    if (isPost) {
+      // a form post from the page below, or a mail app's one-click unsubscribe (List-Unsubscribe-Post)
+      const f = await req.formData().catch(() => null)
+      const on = f?.get('on') === '1'
+      const ok = await unsubscribe(env, site, o, k, !on)
+      return page(
+        r,
+        ok ? (on ? 'Emails back on' : 'Unsubscribed') : 'Link not recognised',
+        <div class="panel" style="max-width:560px;margin:0 auto;text-align:center">
+          <h1 style="font-size:1.6rem">{ok ? (on ? 'You’re subscribed again' : 'You’re unsubscribed') : 'That link isn’t recognised'}</h1>
+          <p>
+            {ok
+              ? on
+                ? `You'll get tips and your monthly listing report from ${site.name} again.`
+                : `You won't get any more tips or monthly reports from ${site.name}. Login links and payment emails still arrive when you ask for them.`
+              : 'Please use the link in your most recent email.'}
+          </p>
+          {ok && !on ? (
+            <form method="post" action={`${A}/emails-off?o=${o}&k=${encodeURIComponent(k)}`}>
+              <input type="hidden" name="on" value="1" />
+              <button class="linkbtn">Changed your mind? Turn them back on</button>
+            </form>
+          ) : null}
+        </div>,
+      )
+    }
+    return page(
+      r,
+      'Unsubscribe',
+      <div class="panel" style="max-width:560px;margin:0 auto;text-align:center">
+        <h1 style="font-size:1.6rem">Stop tips and monthly reports?</h1>
+        <p>You'll stop getting listing tips and your monthly report from {site.name}. Your listing stays as it is.</p>
+        <form method="post" action={`${A}/emails-off?o=${o}&k=${encodeURIComponent(k)}`}>
+          <button class="btn lg">Unsubscribe</button>
+        </form>
+      </div>,
+    )
+  }
 
   // ---- not logged in yet
   if (sub === '/login' && isPost) {
@@ -1261,6 +1465,28 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
       const action = str(f, 'action', 10)
       const subs = await listingSubs(env, l.id)
       const row = subs.find((x) => x.kind === key && x.status === 'active')
+      if (key === 'bundle' && action === 'on') {
+        const bp = bundlePrices(site)
+        if (!bp || !billingOn(env)) return go(r, `${A}/listing/${l.id}`)
+        if (Object.keys(bp).some((k) => subs.some((x) => x.kind === k && x.status === 'active')))
+          return go(r, `${A}/listing/${l.id}`, { err: 'One of these is already on. Switch on the others one at a time.' })
+        if (Object.keys(bp).some((k) => !(l as any)[k]))
+          return go(r, `${A}/listing/${l.id}`, { err: 'Add your phone number, email address and website in the form first and save, then switch them on.' })
+        try {
+          const extras = Object.entries(bp).map(([k, price]) => addonExtra(site, l, k, price)!)
+          const res = await buyExtras(env, site, owner, extras, checkoutUrls(r, `${A}/listing/${l.id}`))
+          if (res.url) return new Response(null, { status: 303, headers: { location: res.url } })
+          return go(r, `${A}/listing/${l.id}`, {
+            msg: res.trialEnd
+              ? `Your phone number, email and website are on, free until ${shortDate(res.trialEnd)}, then ${money(cfg.bundle_price)} a month.`
+              : `Your phone number, email and website are on. ${money(cfg.bundle_price)} a month has been added to your bill.`,
+            ...ev(['purchase'], { value: cfg.bundle_price, tid: `bundle-${l.id}-${Date.now()}`, items: extras.map((x) => ({ key: x.kind, price: x.price })) }),
+          })
+        } catch (e) {
+          console.error(`bundle on: ${e}`)
+          return go(r, `${A}/listing/${l.id}`, { err: 'The payment page would not open. Please try again in a minute.' })
+        }
+      }
       const addon = cfg.addons.find((a) => a.key === key)
       if (!addon) return go(r, `${A}/listing/${l.id}`)
       if (action === 'off' && row) {
@@ -1282,7 +1508,9 @@ export async function handleDirectory(req: Request, env: Env, site: Site, ctx: E
           const res = await buyExtras(env, site, owner, [addonExtra(site, l, key)!], checkoutUrls(r, `${A}/listing/${l.id}`))
           if (res.url) return new Response(null, { status: 303, headers: { location: res.url } })
           return go(r, `${A}/listing/${l.id}`, {
-            msg: `${addon.label} is on. ${money(addon.price)} a month has been added to your bill.`,
+            msg: res.trialEnd
+              ? `${addon.label} is on, free until ${shortDate(res.trialEnd)}, then ${money(addon.price)} a month.`
+              : `${addon.label} is on. ${money(addon.price)} a month has been added to your bill.`,
             ...ev(['purchase'], { value: addon.price, tid: `addon-${l.id}-${key}-${Date.now()}`, items: [{ key, price: addon.price }] }),
           })
         } catch (e) {

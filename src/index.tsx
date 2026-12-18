@@ -9,6 +9,7 @@ import { handleStripeWebhook } from './api/stripe'
 import { admin } from './admin/routes'
 import { handleDirectory } from './api/directory'
 import { renderDirectoryPath } from './render/directory'
+import { runDaily } from './lib/dirmail'
 import {
   renderBlogIndex,
   renderCategory,
@@ -144,5 +145,10 @@ export default {
     if (req.method !== 'GET' && req.method !== 'HEAD') return new Response('Method not allowed', { status: 405 })
 
     return cached(site, req, ctx, () => renderPath(env, site, url))
+  },
+
+  // Daily at 09:00 UTC (triggers in wrangler.jsonc): directory listing stats into D1, follow-up emails, monthly reports
+  async scheduled(_ctl: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(runDaily(env))
   },
 } satisfies ExportedHandler<Env>
